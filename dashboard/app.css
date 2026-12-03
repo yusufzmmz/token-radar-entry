@@ -113,3 +113,36 @@ code { background: var(--panel-2); border: 1px solid var(--line); border-radius:
   .stats, .grid { grid-template-columns: repeat(2, 1fr); }
   td.hide-s, th.hide-s { display: none; }
 }
+
+/* Rev2: the integrity strip, the coverage ledger, the farm verdict. */
+.strip {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  background: #0c2418; border: 1px solid #1f6a45; border-radius: var(--radius);
+  padding: 10px 14px; margin-bottom: 14px; font-size: 13.5px; color: #bfe6cf;
+}
+.strip b { color: #fff; }
+.strip-ok { color: var(--green); font-weight: 700; }
+.ledger {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 18px; margin-top: 16px; color: var(--dim);
+}
+.ledger h3 { margin: 0 0 8px; color: var(--ink); font-size: 16px; }
+.ledger p { margin: 8px 0; }
+.ledger ul { margin: 8px 0; padding-left: 20px; }
+.ledger li { margin: 3px 0; }
+.ledger li b { color: var(--amber); }
+.linklike {
+  appearance: none; background: none; border: 0; color: var(--amber);
+  font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; padding: 0;
+}
+.verdict {
+  background: #241d08; border: 1px solid #6b5518; border-radius: 8px;
+  padding: 12px 14px; margin: 12px 0 16px; font-size: 14.5px; line-height: 1.55;
+}
+.badge {
+  display: inline-block; padding: 1px 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 650; border: 1px solid;
+}
+.badge.ranked { color: var(--amber); border-color: rgba(242, 179, 61, .5); background: rgba(242, 179, 61, .1); }
+.badge.trading { color: var(--teal); border-color: rgba(45, 212, 191, .4); background: rgba(45, 212, 191, .1); }
+.badge.excluded { color: var(--faint); border-color: var(--line); background: var(--panel-2); }

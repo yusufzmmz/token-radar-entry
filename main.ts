@@ -86,8 +86,21 @@ const dossier = buildDossier(outDir, {
   dashboard: { max_files: 400, max_bytes: 4_194_304 },
 });
 writeFileSync(join(outDir, 'dossier.json'), dossier);
+// The gate re-derives the dossier from the same files: rebuild it here and
+// refuse to finish if the two builds differ. Compared as UTF-8 bytes —
+// what the gate reads — because buildDossier's returned string can carry
+// code units that encode identically.
+const dossierAgain = buildDossier(outDir, {
+  text_max_bytes: DOSSIER_TEXT_MAX,
+  screenshots: { max: 4, max_bytes: 524_288 },
+  dashboard: { max_files: 400, max_bytes: 4_194_304 },
+});
+if (!Buffer.from(dossierAgain, 'utf8').equals(Buffer.from(dossier, 'utf8'))) fail('dossier rebuild differs from the dossier written — not deterministic');
+const failedChecks = radar.checks.filter((c) => !c.pass);
+if (failedChecks.length > 0) fail(`self-checks failed: ${failedChecks.map((c) => c.name).join(', ')}`);
 
 process.stdout.write(
   `token-radar: ${radar.meta.protocols} protocols read, ${radar.meta.watchlist} on the watchlist, ${radar.rows.length} pre-token candidates ranked\n` +
+    `token-radar: coverage ${radar.coverage.ranked} ranked + ${radar.coverage.trading} trading + ${radar.coverage.excluded} excluded = ${radar.coverage.total}; checks ${radar.meta.checks_passed}/${radar.meta.checks_total} pass; held-out mean log error ${radar.held_out.mean_log_error_full} (multiple-only ${radar.held_out.mean_log_error_multiple_only})\n` +
     `token-radar: wrote board.json (${radar.rows.length} rows), data.js, dashboard/ (${pageFiles} files), screenshots/ (${shotFiles} files), dossier.json (${dossier.length} bytes)\n`,
 );
