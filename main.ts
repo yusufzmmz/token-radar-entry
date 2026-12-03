@@ -16,6 +16,7 @@
 //
 // Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <kit>/input/snapshot.json
 
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,7 +48,11 @@ if (!existsSync(inputPath)) {
 const outDir = option('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputPath, 'utf8'));
-const radar = buildRadar(snapshot);
+// The build's fingerprint: the first 8 hex of this file's own sha256.
+// The dashboard prints it on the integrity strip beside the totals it
+// recomputes in the browser; it is stable across runs of the same commit.
+const checksumMainTs = createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 8);
+const radar = buildRadar(snapshot, checksumMainTs);
 const issue = boardIssue(radar.rows, snapshot);
 if (issue !== null) fail(`the board fails the gate's shape: ${issue}`);
 
@@ -101,6 +106,7 @@ if (failedChecks.length > 0) fail(`self-checks failed: ${failedChecks.map((c) =>
 
 process.stdout.write(
   `token-radar: ${radar.meta.protocols} protocols read, ${radar.meta.watchlist} on the watchlist, ${radar.rows.length} pre-token candidates ranked\n` +
-    `token-radar: coverage ${radar.coverage.ranked} ranked + ${radar.coverage.trading} trading + ${radar.coverage.excluded} excluded = ${radar.coverage.total}; checks ${radar.meta.checks_passed}/${radar.meta.checks_total} pass; held-out mean log error ${radar.held_out.mean_log_error_full} (multiple-only ${radar.held_out.mean_log_error_multiple_only})\n` +
+    `token-radar: coverage ${radar.coverage.ranked} ranked + ${radar.coverage.trading} trading + ${radar.coverage.excluded} excluded = ${radar.coverage.total}; checks ${radar.meta.checks_passed}/${radar.meta.checks_total} pass; value fit ln(mcap) = ${radar.value_model.intercept.toFixed(3)} + ${radar.value_model.slope.toFixed(3)} ln(TVL), held-out miss x${Math.exp(radar.term_audit_base.loo_log).toFixed(2)} LOO / x${Math.exp(radar.term_audit_base.wf_log).toFixed(2)} WF\n` +
+    `token-radar: total implied $${radar.meta.total_implied_usd.toLocaleString('en-US')}; farm tiers ${radar.farm_counts.farm} FARM / ${radar.farm_counts.marginal} MARGINAL / ${radar.farm_counts.skip} SKIP; checksum ${radar.meta.checksum_main_ts}\n` +
     `token-radar: wrote board.json (${radar.rows.length} rows), data.js, dashboard/ (${pageFiles} files), screenshots/ (${shotFiles} files), dossier.json (${dossier.length} bytes)\n`,
 );

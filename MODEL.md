@@ -1,9 +1,12 @@
-# The Token Launch Radar model
+# The Token Launch Radar model (rev3)
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
 states the whole model; `lib/model.ts` implements exactly this, and the
 dashboard's Model tab shows the derived inputs for the snapshot it runs on.
+All fitted numbers below are computed from the snapshot at run time — they
+are quoted here for the snapshot this entry was built on (DefiLlama fetch
+2026-11-14), and they move if the snapshot moves.
 
 ## Who is on the board
 
@@ -43,106 +46,160 @@ Coverage tab lists all 758 with one row each:
 
 198 ranked + 416 trading + 144 excluded = 758.
 
-## The value
+## The value — a fitted curve, not a multiple
 
 ```
-implied value = TVL × peer multiple × momentum × maturity
+implied value = fitted launch value × token odds
+fitted launch value = exp(6.965 + 0.522 × ln(TVL))
 ```
 
-- **Peer multiple** — what a token actually fetches per dollar of TVL,
-  learned from the snapshot itself. For each protocol whose token trades
-  (128 with a recorded market cap and positive TVL), take
-  `mcap_usd / tvl_usd`, group by category, and use the median. A
-  category's working multiple shrinks its median toward the global median
-  (0.214 here) with 6 phantom peers —
-  `(n × category median + 6 × global) / (n + 6)` — so a category with two
-  wild peers cannot dominate the board, and the result is held inside
-  [0.02, 1.5]. Examples from this snapshot: Dexs peers fetch a median
-  0.342 of TVL, Lending 0.132, Liquid Staking 0.034.
-- **Momentum** — `1 + (change_7d clamped to ±40%) × 0.9`, so a protocol
-  growing 10% in the week is worth 9% more than its static record, and a
-  collapsing one is marked down, never below ×0.64 or above ×1.36. An
-  unreported change counts as 0.
-- **Maturity** — `0.75 + 0.5 × min(age, 1095 days) / 1095`, where age is
-  the days from `listed_at` to the snapshot's `as_of`. A protocol that has
-  run three years with no token has proved the harder thing; a launch
-  against that record is worth more than the same TVL at three weeks.
-  With no listing date recorded, 180 days is assumed.
+The curve is an OLS regression of log market cap on log TVL over the 128
+protocols whose token trades and whose market cap is recorded. A flat
+multiple is the special case slope = 1; the fit says the slope is 0.522,
+so a token fetches much less per TVL dollar at $2B than at $50M:
 
-No protocol's name appears anywhere in the model. Rename every protocol in
-the snapshot and the ranking is unchanged; replace the snapshot and the
-multiples, the board and the farm plans all move with it. Rows sort by
-implied value, then TVL, then slug, so two runs write identical bytes.
+| TVL | Fitted multiple (cap / TVL) | Fitted launch value |
+|---|---|---|
+| $50M | ×0.221 | $11.1M |
+| $100M | ×0.160 | $16.0M |
+| $500M | ×0.074 | $37.0M |
+| $1B | ×0.053 | $53.1M |
+| $2.75B | ×0.033 | $90.1M |
+
+Rev2 priced with a flat median multiple (×0.214, shrunk by category) and
+valued the biggest protocols about 24× above what the fitted curve says
+their peers actually fetch — Steakhouse Financial: rev2 $1.64B, rev3
+if-launches $90.1M. The total implied value of the board falls from
+$8.48B (rev2) to $1.01B (rev3) for the same 198 rows. No protocol's name
+appears anywhere in the model. Rename every protocol in the snapshot and
+the ranking is unchanged; replace the snapshot and the fit, the board and
+the farm plans all move with it. Rows sort by implied value, then TVL,
+then slug, so two runs write identical bytes.
+
+## Token odds — the peers' own record, as a curve
+
+A candidate's odds are a logistic fit on log(1 + tokenless age in days)
+over every protocol with a known listing date (645 here):
+
+```
+logit P(token) = −4.003 + 0.639 × ln(1 + age in days)
+```
+
+| Tokenless age | Odds a token is recorded |
+|---|---|
+| 45 days | 17.4% |
+| 180 days | 33.6% |
+| 1 year | 44.2% |
+| 2 years | 55.2% |
+| 3 years | 61.5% |
+| 5 years | 68.7% |
+
+The fit reads all dated peers, young and old, so a 45-day-old candidate's
+odds are an interpolation across the fitted range, never an extrapolation
+past it. A protocol with no listing date recorded is read at 180 days.
+This is a base rate from the snapshot's own record, not a prediction that
+a given protocol will issue a token.
+
+**Limitation, stated plainly:** the smooth curve understates the oldest
+cohorts — peers tracked 3–4 years record a token 79% of the time, while
+the curve says about 62% at 3 years — so the oldest candidates' implied
+values are conservative.
 
 ## Held-out validation — every term fitted and tested twice
 
-The 128 peers with a recorded market cap are split in two by the parity of
-their slug's character-code sum (a rule that reads nothing but the slug).
-The multiples are fitted on one half and used to predict the other half's
-recorded market cap, then the halves swap. Error is the median absolute log
-error of predicted ÷ actual, so 1.0 means the typical prediction is off by
-a factor of about 2.7×. Results on this snapshot:
+Two tests, both honest. Leave-one-out: each of the 128 tokened peers is
+predicted by a fit on the other 127. Walk-forward: peers listed earlier
+price the peers listed later (split at the median listing date, 2024-02-18;
+47 train, 48 test). Error is the median absolute log error, shown as a
+typical miss factor — ×3.40 means the typical prediction is off by 3.4×
+either way. A candidate term is KEPT only when adding it to the size-curve
+base lowers the miss on BOTH tests by more than 0.05 log units (the noise
+floor). Nothing else cleared that bar:
 
-| Fold | Full formula | Multiple only | Within 2×, full | Within 2×, multiple only |
-|---|---|---|---|---|
-| 69 fit → 59 tested | 1.730 | 1.733 | 15% | 15% |
-| 59 fit → 69 tested | 1.336 | 1.426 | 23% | 22% |
-| **Two-fold mean** | **1.533** | **1.580** | — | — |
+| Term, added in order | Leave-one-out | Walk-forward | Kept? |
+|---|---|---|---|
+| flat median multiple (baseline) | ×5.07 | ×5.29 | baseline |
+| size curve, ln TVL | ×3.40 | ×3.01 | **kept** |
+| + category effect, ridge 32 | ×3.56 | ×2.90 | tested, not kept |
+| + curve bend, (ln TVL)² | ×3.38 | ×2.61 | tested, not kept |
+| + 7-day TVL growth | ×3.76 | ×2.74 | tested, not kept |
+| + tokenless age, ln(1+age) | ×3.62 | ×2.96 | tested, not kept |
+| + chain count, ln(chains) | ×3.80 | ×2.93 | control — must not help |
 
-Read plainly: the model ranks, it does not price. The full formula beats
-the multiple alone on both folds (1.730 vs 1.733 and 1.336 vs 1.426 — by a
-hair on the first) and on the two-fold mean (1.533 vs 1.580), but only
-about a fifth of predictions land within 2× of the real cap, and the
-within-2× rate is essentially tied (15% vs 15% and 23% vs 22%). Candidate
-changes were tried and not adopted: momentum weights 0.3–1.2, maturity
-spans 0.25–0.75, and shrink weights 6–100 (including a global-only
-multiple). The best grid point (momentum 0.5, maturity 0.5) beats the
-incumbent on both folds by only 0.03–0.05 log units — inside the folds'
-sampling noise, with each fold testing only about 60 protocols and no
-point in the region standing out — so the rev1 weights are kept and the
-formula is unchanged. The terms stay because the
-bounty asks the value to follow TVL, seven-day growth and tokenless tenure,
-and because they help on average — not because they predict prices. The
-dashboard's Model tab prints this table, including the losing fold.
+Read plainly: the model ranks, it does not price. 7-day growth and
+tokenless age fail to price a token, so the value model leaves them out;
+both help tell which peers record a token, so they enter through the odds
+instead. Chain count is a control: how many chains a protocol runs on must
+not move its value, and it does not — it hurts both tests.
 
-## Token odds — the peers' own record
+The odds model is audited the same way (5-fold cross-validation by slug
+hash, plus walk-forward; Brier score, lower is better):
 
-Among protocols DefiLlama has tracked for at least two years (302 in this
-snapshot), 67.9% record a token (205 of 302). A candidate's odds are its
-category's share among those long-listed peers when the category has at
-least ten of them, else the global 67.9%. Only three board categories
-clear that bar — Lending 88.2% (30 of 34), Dexs 77.5% (31 of 40), RWA
-61.5% (8 of 13) — so 145 of the 198 rows carry the global share; the rest
-carry their category's. Derivative categories (Liquid Staking, Bridge,
-CEX) never appear on the board, so their shares do not apply to any row.
-Smaller categories fall back to the global share rather than trust a
-handful of peers. This is a base
-rate from the snapshot's own record, not a prediction that a given protocol
-will issue a token.
+| Term, added in order | 5-fold | Walk-forward | Called right |
+|---|---|---|---|
+| base rate of peers | 0.251 | 0.321 | 46% |
+| logit on log(1+age) | **0.230** | **0.277** | 63% |
+| logit + 7-day growth | 0.230 | 0.278 | 63% |
+| logit + category | 0.213 | 0.284 | 67% |
+| category base rate (2+ yrs) | 0.266 | 0.321 | 54% |
+
+The logit beats the base rate on both tests. Adding growth ties it in the
+folds and loses walk-forward by a hair; adding category wins the folds
+but loses walk-forward — neither addition beats age alone on both tests,
+so neither is kept.
+
+## Ranges — and whether they are honest
+
+Each row carries a range from the leave-one-out residuals of the value
+model (log residuals: P10 −2.18, P25 −1.43, P50 −0.06, P75 +1.22,
+P90 +3.02), so the printed P25–P75 band is the implied value ×0.24 to
+×3.38 and P10–P90 is ×0.11 to ×20.4. The honesty of those bands is
+measured walk-forward: bands fitted on the earlier-listed half's residuals
+are asked how often the later-listed half's real caps land inside them.
+Measured on 48 later-listed caps: **52.1% inside P25–P75 (stated 50%)**
+and **66.7% inside P10–P90 (stated 80%)**. The wide band under-covers
+later listings — the range is honest about that miss.
+
+Bootstrap (200 refits of the value model on resampled peers, seeded so two
+runs are byte-identical): intercept ±1.61, slope ±0.09. Each row carries
+the rank range it held across refits — rank 1 held 1–1, and the top rows
+barely move, while the middle of the board swings several places.
 
 ## The farm plans
 
-Each row carries five steps, generated from the protocol's category
+Each row carries ten steps, generated from the protocol's category
 family (lending, dex, yield, derivatives, RWA, other), its first chain and
 its size tier — never from its name. Every step states its own network-fee
-cost and its minutes, and the plan ends in a verdict that totals both:
+cost and its minutes; the plan totals both and ends in a verdict that
+prices the reader's time. The verdict is arithmetic for a scenario the
+reader controls (default: $10,000 deposit, 7.0% drop share, 12 weeks):
 
-- **Cost**: 10 transactions across the plan (1 to set up, 2 for the core
-  action, 7 weekly visits) at the chain's fee per transaction — Ethereum
-  $5–25, Solana under $0.05, L2s under $1, other chains $1–3. Capital is
-  not a cost: only network fees are.
-- **Time**: about 260 minutes spread over 6–8 weeks (20 to set up, 30 for
-  the core action, 15 a week for 7 weeks, 5 a week on records, 10 a week
-  watching for the launch window).
-- **Verdict**: the total fee range, the total minutes, the fees per hour of
-  the reader's time, and a plain call — the top 20 ranks are "the strongest
-  farm on this board per hour spent", ranks 21–100 "a solid weekly slot if
-  you already farm on that chain", the rest "only worth it if you already
-  use that chain".
+```
+modelled drop = implied value × drop share × deposit / TVL
+net of fees   = modelled drop − network fees (transactions only)
+T-bill        = deposit × 4% × horizon / 52 weeks
+net per hour  = net of fees / hands-on hours
+FARM     when the net beats the T-bill AND pays at least $25 an hour
+MARGINAL when the net is positive but clears neither bar
+SKIP     when the net is zero or negative
+breakeven drop share = fees / (implied × deposit / TVL)
+breakeven token odds  = fees / (if-launches × share × deposit / TVL)
+exit rule = withdraw if TVL falls below 80% of the snapshot TVL
+```
+
+At the default scenario the board holds 29 FARM, 84 MARGINAL and 85 SKIP.
+Fees count transactions only; capital is not a cost. The ten steps: set up,
+verify the app before touching it, fund, read the risk, the core action,
+deepen once, a weekly touch, the exit-rule watch, records, and the claim.
+Weekly steps run once a week for the horizon, so fees and minutes scale
+with it — the dashboard recomputes every verdict live from the same
+arithmetic when the reader moves the deposit, share or horizon sliders,
+and the board can be exported as CSV or JSON at the chosen scenario.
 
 ## What the model does not claim
 
 An implied value is the model's own claim about a launch that may never
 happen, priced off today's record. It is not a prediction, not a price
 target, and not advice; the dashboard says so on its face. The held-out
-test above is the reason the dashboard says it that plainly.
+test above is the reason the dashboard says it that plainly — and the
+reason the ranges are printed wide.
