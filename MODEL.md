@@ -1,4 +1,4 @@
-# The Token Launch Radar model (rev3)
+# The Token Launch Radar model (rev4)
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
@@ -164,6 +164,48 @@ Bootstrap (200 refits of the value model on resampled peers, seeded so two
 runs are byte-identical): intercept ±1.61, slope ±0.09. Each row carries
 the rank range it held across refits — rank 1 held 1–1, and the top rows
 barely move, while the middle of the board swings several places.
+
+## The size curve, plotted on every detail view
+
+The curve is not only stated as a formula — every protocol's detail view
+plots it. Each of the 128 tokened peers is one grey dot at its real TVL
+and real market cap, on log scales; the amber line is the fitted curve
+`ln(mcap) = 6.965 + 0.522 × ln(TVL)`; the dashed lines are its P25–P75
+band (×0.24–×3.38). The protocol itself is a star at its fitted launch
+value, and its 8 nearest priced peers — the same eight the table below
+the plot lists — are ringed in amber, so the reader can see at a glance
+whether the star sits among peers that fetched near the curve or far from
+it. The plot is drawn in the browser from the same data the board is
+built from; it adds no new numbers, it shows the ones already there.
+
+## The giants, set aside and priced
+
+The board never ranks a protocol whose token already trades — but the
+radar names what it sets aside, and prices it. The ten biggest
+already-tokened protocols by TVL that carry a recorded market cap are
+listed on the Already trading tab, and the five biggest ride on the board
+itself:
+
+| Protocol | TVL | Market cap |
+|---|---|---|
+| OKX | $26.32B | $1.97B |
+| Lido | $18.72B | $251.04M |
+| SSV Network | $10.19B | $29.46M |
+| Gate | $5.46B | $919.67M |
+| EigenCloud | $4.90B | $155.97M |
+| MEXC | $3.85B | $129.12M |
+| Babylon Protocol | $2.79B | $48.75M |
+| Polygon Bridge | $2.56B | $901.67M |
+| Falcon Finance | $1.56B | $318.15M |
+| Portal | $1.29B | $66.59M |
+
+Together the ten hold **$4.79B** of market cap — value already captured,
+not value waiting to launch. Sixteen of the 416 trading protocols record
+a token with a zero or negative cap on file; a price of $0 is not a price,
+so they cannot be giants here, and the giants are drawn only from the 128
+peers with a real recorded cap. Most of the ten are the very derivative
+products the board excludes (CEX, Liquid Staking, Canonical Bridge) —
+their tokens already trade, so there is nothing left to launch.
 
 ## The farm plans
 

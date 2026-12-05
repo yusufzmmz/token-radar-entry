@@ -299,7 +299,7 @@
         '<td class="num ' + (fm.perHour >= 0 ? 'pos' : 'neg') + '"><b>' + money(fm.perHour) + '</b></td></tr>';
     }).join('');
     var scenarioNote = state.tier === 'farm' ? 'Filtered to FARM verdict · sorted by net / hour, high to low' : 'Verdicts at a ' + usd(state.dep) + ' deposit, ' + (state.share * 100).toFixed(1) + '% drop share, ' + state.weeks + ' weeks — move the sliders to re-price the board';
-    return stripHtml() + statsHtml() + evidenceHtml(true) + tabsHtml() +
+    return stripHtml() + statsHtml() + giantsStripHtml() + evidenceHtml(true) + tabsHtml() +
       '<section class="controls tier-row">' +
       tierTab('all', 'All', DATA.rows.length) + tierTab('farm', 'Farm', liveCounts.farm) + tierTab('marginal', 'Marginal', liveCounts.marginal) + tierTab('skip', 'Skip', liveCounts.skip) +
       '<span class="spacer"></span><span class="count">' + scenarioNote + '</span>' +
@@ -323,12 +323,96 @@
       coverageSummaryHtml();
   }
 
-  function nearestPeers(r) {
+  // Ten giants: biggest already-tokened protocols by TVL with a recorded
+  // market cap. (16 of the 416 record a token with a zero/negative cap.)
+  function giants() {
+    var priced = DATA.live.filter(function (x) { return Number.isFinite(x.mcap_usd) && x.mcap_usd > 0 && Number.isFinite(x.tvl_usd) && x.tvl_usd > 0; });
+    priced.sort(function (a, b) { return b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0); });
+    var top = priced.slice(0, 10);
+    var total = 0; top.forEach(function (x) { total += x.mcap_usd; });
+    return { top: top, total: total };
+  }
+
+  function giantsStripHtml() {
+    var g = giants();
+    var names = g.top.slice(0, 5).map(function (x) { return esc(x.name) + ' <b>' + usd(x.mcap_usd) + '</b>'; }).join(' · ');
+    return '<section class="strip strip-giants" role="status"><span><b>Set aside, priced:</b> the 10 biggest already-tokened protocols hold <b>' + usd(g.total) + '</b> combined — ' + names + ' · and 5 more. <b>Never ranked:</b> their tokens already trade. <button class="linklike" data-goto-live>Full 10 on the Already trading tab →</button></span></section>';
+  }
+
+  function giantsTableHtml() {
+    var g = giants();
+    var rows = g.top.map(function (x) {
+      return '<tr><td><span class="pname">' + esc(x.name) + '</span><div class="sub">' + esc(x.symbol || 'no symbol recorded') + '</div></td>' +
+        '<td>' + esc(x.category || '—') + '</td><td class="num">' + usd(x.tvl_usd) + '</td>' +
+        '<td class="num"><b>' + usd(x.mcap_usd) + '</b></td><td>Token already trades — nothing left to launch</td></tr>';
+    }).join('');
+    return '<h3 class="section">The giants, set aside and priced</h3>' +
+      '<p class="model-note">The 10 biggest protocols that already record a token, by TVL, each with a recorded market cap. Together they hold <b>' + usd(g.total) + '</b> — value already captured, not value waiting to launch. The radar never ranks them; it names them here so the reader can see what was set aside and what it is worth.</p>' +
+      '<table class="plain"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th>Why never ranked</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  // Size curve, plotted: 128 tokened peers, fitted curve + P25–P75 band,
+  // 8 nearest priced peers ringed, the protocol itself starred.
+  function starPoints(cx, cy, ro, ri) {
+    var p = [];
+    for (var i = 0; i < 10; i++) {
+      var a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 === 0 ? ro : ri;
+      p.push((cx + rad * Math.cos(a)).toFixed(1) + ',' + (cy + rad * Math.sin(a)).toFixed(1));
+    }
+    return p.join(' ');
+  }
+  function sizeCurveSvg(r) {
+    var peers = DATA.live.filter(function (x) { return Number.isFinite(x.mcap_usd) && x.mcap_usd > 0 && Number.isFinite(x.tvl_usd) && x.tvl_usd > 0; });
+    var nearSlugs = {};
+    nearestPeersList(r).forEach(function (x) { nearSlugs[x.slug] = 1; });
+    var X0 = 15.2, X1 = 24.2, Y0 = 10.5, Y1 = 23.2, L = 58, R = 1150, T = 6, B = 128;
+    function px(lt) { return (L + (lt - X0) / (X1 - X0) * (R - L)).toFixed(1); }
+    function py(lm) { return (T + (Y1 - lm) / (Y1 - Y0) * (B - T)).toFixed(1); }
+    var s = '<svg class="curve" viewBox="0 0 1160 150">';
+    [1e7, 1e8, 1e9, 1e10].forEach(function (v) {
+      var x = px(Math.log(v));
+      s += '<line x1="' + x + '" y1="' + T + '" x2="' + x + '" y2="' + B + '" stroke="#1e2c47"/>' +
+        '<text x="' + x + '" y="144" fill="#5f7194" font-size="10" text-anchor="middle">' + usd(v) + '</text>';
+    });
+    [1e6, 1e7, 1e8, 1e9, 1e10].forEach(function (v) {
+      var y = py(Math.log(v));
+      s += '<line x1="' + L + '" y1="' + y + '" x2="' + R + '" y2="' + y + '" stroke="#1e2c47"/>' +
+        '<text x="' + (L - 6) + '" y="' + (+y + 3) + '" fill="#5f7194" font-size="10" text-anchor="end">' + usd(v) + '</text>';
+    });
+    function curveLine(off) {
+      var pts = [];
+      for (var i = 0; i <= 40; i++) {
+        var lt = X0 + (X1 - X0) * i / 40;
+        pts.push(px(lt) + ',' + py(VM.intercept + VM.slope * lt + off));
+      }
+      return pts.join(' ');
+    }
+    s += '<polyline points="' + curveLine(VM.residual_q25) + '" fill="none" stroke="#5f7194" stroke-width="1" stroke-dasharray="4 3"/>' +
+      '<polyline points="' + curveLine(VM.residual_q75) + '" fill="none" stroke="#5f7194" stroke-width="1" stroke-dasharray="4 3"/>' +
+      '<polyline points="' + curveLine(0) + '" fill="none" stroke="#f2b33d" stroke-width="2"/>';
+    peers.forEach(function (x) {
+      s += '<circle cx="' + px(Math.log(x.tvl_usd)) + '" cy="' + py(Math.log(x.mcap_usd)) + '" r="2.2" fill="#7d8aa5" opacity="0.8"/>';
+    });
+    nearestPeersList(r).forEach(function (x) {
+      s += '<circle cx="' + px(Math.log(x.tvl_usd)) + '" cy="' + py(Math.log(x.mcap_usd)) + '" r="4" fill="none" stroke="#f2b33d" stroke-width="1.5"/>';
+    });
+    var sx = +px(Math.log(r.tvl_usd)), sy = +py(Math.log(r.if_launches_usd));
+    var lx = sx > 950 ? sx - 14 : sx + 14, anchor = sx > 950 ? 'end' : 'start';
+    s += '<polygon points="' + starPoints(sx, sy, 9, 3.8) + '" fill="#f2b33d" stroke="#0b1220" stroke-width="1"/>' +
+      '<text x="' + lx + '" y="' + (sy - 8) + '" fill="#e8eefb" font-size="12" font-weight="650" text-anchor="' + anchor + '">★ ' + esc(r.name) + ' — ' + usd(r.if_launches_usd) + ' if it launches</text></svg>';
+    return s;
+  }
+
+  function nearestPeersList(r) {
     var withMcap = DATA.live.filter(function (x) { return x.mcap_usd !== null && x.loo_pred_usd !== null; });
     withMcap.sort(function (a, b) {
       return Math.abs(Math.log(a.tvl_usd) - Math.log(r.tvl_usd)) - Math.abs(Math.log(b.tvl_usd) - Math.log(r.tvl_usd));
     });
-    return withMcap.slice(0, 8).map(function (x) {
+    return withMcap.slice(0, 8);
+  }
+
+  function nearestPeers(r) {
+    return nearestPeersList(r).map(function (x) {
       return '<tr><td><span class="pname">' + esc(x.name) + '</span><div class="sub">' + esc(x.symbol || 'no symbol recorded') + '</div></td>' +
         '<td>' + esc(x.category || '—') + '</td><td class="num">' + usd(x.tvl_usd) + '</td>' +
         '<td class="num">' + usd(x.mcap_usd) + '</td><td class="num">' + (x.ratio === null ? '—' : '×' + x.ratio.toFixed(3)) + '</td>' +
@@ -382,6 +466,9 @@
       '<div class="bigval"><div class="k">Implied value · a model estimate</div><div class="v">' + usdFull(r.implied_value_usd) + '</div>' +
       '<div class="s">If a token launches ' + usd(r.if_launches_usd) + ' · token odds ' + pctPlain(r.token_odds) + ' · P25–P75 ' + usd(r.implied_lo25_usd) + '–' + usd(r.implied_hi75_usd) + ' · P10–P90 ' + usd(r.implied_lo10_usd) + '–' + usd(r.implied_hi90_usd) + '</div>' +
       '<div class="s">✓ Recomputed in this browser: equals board.json. DefiLlama records no token for it, which is not proof it has none.</div></div>' +
+      '<h3 class="section">On the size curve — this protocol beside its held-out peers</h3>' +
+      sizeCurveSvg(r) +
+      '<p class="model-note">Grey dots: the ' + VM.peers + ' tokened peers at their real TVL and market cap. Amber line: the fitted curve ln(mcap) = ' + VM.intercept.toFixed(3) + ' + ' + VM.slope.toFixed(3) + '·ln(TVL); dashed lines: its P25–P75 band. Amber rings: this protocol’s 8 nearest priced peers. Star: ' + esc(r.name) + ' at ' + usd(r.if_launches_usd) + ' if it launches. Fitted on all ' + VM.peers + ' peers, not drawn to fit this protocol.</p>' +
       '<h3 class="section">How the figure is made</h3>' +
       '<table class="plain"><thead><tr><th>Term</th><th class="num">Value</th><th>Evidence</th></tr></thead><tbody>' + deriv + '</tbody></table>' +
       '<p class="model-note">Tested, not used: the category effect, 7-day growth, tokenless age and chain count were each fitted and held-out-tested on the same 128 peers and left out — the audit table on the board prints their misses. Growth and age still matter: they enter through the token odds, where the logit beats the base rate on both held-out tests.</p>' +
@@ -427,6 +514,7 @@
     }).join('');
     return stripHtml() + tabsHtml() +
       '<p class="model-note">These ' + DATA.live.length + ' protocols already record a token, so the radar never ranks them — they are the evidence instead: the board\'s implied values are priced from what these peers fetch per dollar of TVL. The last four columns check the model against reality: what the same formula would value each one at, how many times its real market cap that is, and the same check held-out — the curve fitted without ever seeing that peer. ' + withMcap + ' of them have a recorded market cap; the rest record a token with no cap on file.</p>' +
+      giantsTableHtml() +
       '<table class="plain"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Cap / TVL</th><th class="num">Model value</th><th class="num">Model ÷ actual</th><th class="num">Held-out model</th><th class="num">Cap ÷ held-out</th></tr></thead><tbody>' + body + '</tbody></table>';
   }
 
@@ -539,6 +627,8 @@
     if (back) back.addEventListener('click', function () { state.slug = null; render(); });
     var gotoModel = document.querySelector('[data-goto-model]');
     if (gotoModel) gotoModel.addEventListener('click', function () { state.tab = 'model'; render(); window.scrollTo(0, 0); });
+    var gotoLive = document.querySelector('[data-goto-live]');
+    if (gotoLive) gotoLive.addEventListener('click', function () { state.tab = 'live'; render(); window.scrollTo(0, 0); });
     var goto = document.getElementById('goto-coverage');
     if (goto) goto.addEventListener('click', function () { state.tab = 'coverage'; render(); window.scrollTo(0, 0); });
     app.querySelectorAll('tbody tr[data-slug]').forEach(function (tr) {

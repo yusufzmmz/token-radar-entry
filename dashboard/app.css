@@ -148,6 +148,11 @@ code { background: var(--panel-2); border: 1px solid var(--line); border-radius:
 .badge.trading { color: var(--teal); border-color: rgba(45, 212, 191, .4); background: rgba(45, 212, 191, .1); }
 .badge.excluded { color: var(--faint); border-color: var(--line); background: var(--panel-2); }
 
+/* Rev4: giants strip + size curve. */
+.strip-giants { background: #241d08; border-color: #6b5518; color: #f3e3b3; }
+.strip-giants b { color: #fff; }
+.curve { display: block; width: 100%; height: auto; }
+
 /* Rev3: evidence tables, farm tiers, scenario controls, export. */
 .strip-2 { background: #0c1a2e; border-color: #274a75; color: #c3d6f2; margin-top: -8px; }
 .strip-bad { color: var(--red); font-weight: 700; }
