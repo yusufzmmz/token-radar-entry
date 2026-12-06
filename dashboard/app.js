@@ -1,13 +1,15 @@
-// Token Launch Radar — the page (rev5). Reads window.RADAR (data.js,
+// Token Launch Radar — the page (rev7). Reads window.RADAR (data.js,
 // written by main.ts from the same board board.json carries) and renders:
 // the ranked board with out-of-sample evidence and farm-verdict filters,
 // one protocol's detail (derivation, nearest priced peers, farm verdict
 // with benchmarks and a 10-step plan), the already-trading contrast set,
 // the coverage ledger for all 758 protocols, a Model tab that states
-// the fitted value model, its held-out audits, and the token-odds logit —
-// and a Plan tab that composes the board's per-row verdicts into one
-// weekly farm plan under the reader's hours budget, with diversification
-// caps and a named reason for every candidate it leaves out. The plan
+// the fitted value model, its held-out audits, and the token-odds logit
+// with its five-bin recalibration — and a Plan tab that composes the
+// board's per-row verdicts into one weekly farm plan under the reader's
+// hours budget, with diversification caps, a named reason for every
+// candidate it leaves out, and a stress table that rebuilds the default
+// plan with its drop share and its odds halved in turn. The plan
 // arithmetic mirrors lib/model.ts buildPlan exactly, the way farmMath
 // mirrors the model's verdicts.
 // No network: every byte shown ships in data.js. The strip recomputes
@@ -183,6 +185,18 @@
   }
   var RE = recompute();
 
+  // The shipped odds row of the audit — the one the keep-rule marked
+  // 'kept' — and the raw age curve beside it. Every odds claim on the
+  // page cites these, never a hardcoded copy.
+  var SO = DATA.odds_audit.filter(function (t) { return t.kind === 'kept'; })[0] || DATA.odds_audit[1];
+  var PO = DATA.odds_audit.filter(function (t) { return t.term === 'logit on log(1+age)'; })[0] || DATA.odds_audit[1];
+  // A raw curve value passed through the shipped recalibration map.
+  function oddsJs(raw) {
+    if (!OM.recal) return raw;
+    for (var b = 0; b < OM.recal.edges.length; b++) if (raw <= OM.recal.edges[b]) return OM.recal.values[b];
+    return OM.recal.values[OM.recal.values.length - 1];
+  }
+
   // The integrity strip: every claim on it is a number this program
   // computed from the snapshot and printed again on the Model tab — 758/758
   // accounted, 40/40 watchlist, N/N self-checks, and now the browser
@@ -237,6 +251,7 @@
         .replace('+ chain count, ln(chains)', '+ chains')
         .replace('base rate of peers', 'base rate')
         .replace('logit on log(1+age)', 'logit age')
+        .replace('logit, recalibrated in five bins', 'logit + recalib')
         .replace('logit + 7-day growth', 'logit + growth')
         .replace('logit + category', 'logit + category')
         .replace('category base rate (2+ yrs)', 'category rate');
@@ -249,8 +264,10 @@
     }).join('');
     var h = DATA.range_honesty;
     var footV = compact ? '' : '<p class="ev-foot">Reading it: 7-day growth and tokenless age fail to price a token, so the value model leaves them out; both help tell which peers record a token, so they enter through the odds. The flat multiple — rev2’s model — misses by ×5.07 / ×5.29.</p>';
-    var footO = compact ? '' : '<p class="ev-foot">The logit on log(1+age) beats the base rate on both tests (0.230 / 0.277 vs 0.251 / 0.321). Adding growth or category does not beat age alone on both.</p>';
-    var footH = compact ? '' : '<p class="ev-foot">Fitted, with bootstrap s.e. (200 refits): intercept ±' + VM.bootstrap.intercept_se.toFixed(2) + ', slope ±' + VM.bootstrap.slope_se.toFixed(2) + '. The wide band under-covers later listings: ' + h.p10_90_pct.toFixed(0) + '% land inside it, not 80% — the range is honest about that miss.</p>';
+    var footO = compact ? '' : '<p class="ev-foot">The recalibration earns its place: the shipped odds score ' + SO.cv_brier.toFixed(3) + ' / ' + SO.wf_brier.toFixed(3) + ' against the raw curve’s ' + PO.cv_brier.toFixed(3) + ' / ' + PO.wf_brier.toFixed(3) + ' and a ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' / ' + DATA.odds_audit_base.wf_brier.toFixed(3) + ' base rate. Adding growth or category does not beat the shipped odds on both tests.</p>';
+    var hc = h.calibration;
+    var footH = compact ? '' : '<p class="ev-foot">Fitted, with bootstrap s.e. (200 refits): intercept ±' + VM.bootstrap.intercept_se.toFixed(2) + ', slope ±' + VM.bootstrap.slope_se.toFixed(2) + '. The wide band under-covers later listings: ' + h.p10_90_pct.toFixed(0) + '% land inside it, not 80% — the range is honest about that miss. The levels were offered a tuning — fitted on the middle-listed third of the dated peers, measured on the latest third (' + hc.test_n + ' caps): tuned levels covered ' + hc.tuned_50_pct.toFixed(1) + '% / ' + hc.tuned_80_pct.toFixed(1) + '%, the raw levels ' + hc.raw_50_pct.toFixed(1) + '% / ' + hc.raw_80_pct.toFixed(1) + '% on the same slice. Tuning overfits the middle years, so it is printed here as tested, not kept.</p>';
+    var calFoot = compact ? '<p class="ev-foot">Band tuning was tried and rejected: levels fitted on the middle-listed third covered ' + hc.tuned_50_pct.toFixed(0) + '% / ' + hc.tuned_80_pct.toFixed(0) + '% of the latest third, worse than the raw levels’ ' + hc.raw_50_pct.toFixed(0) + '% / ' + hc.raw_80_pct.toFixed(0) + '% — so the raw levels stay.</p>' : '';
     var more = compact ? '<p class="ev-foot"><button class="linklike" data-goto-model>Full reading + method on the Model tab →</button></p>' : '';
     var vHead = compact
       ? '<tr><th>Term</th><th class="num">Leave-one-out</th><th class="num">Walk-fwd</th><th>Kept?</th></tr>'
@@ -269,7 +286,7 @@
       '<tr><td>Inside P25–P75</td><td class="num">50%</td><td class="num"><b>' + h.p25_75_pct.toFixed(1) + '%</b></td></tr>' +
       '<tr><td>Inside P10–P90</td><td class="num">80%</td><td class="num"><b>' + h.p10_90_pct.toFixed(1) + '%</b></td></tr>' +
       '<tr><td>Later-listed peers tested</td><td class="num" colspan="2">' + h.test_n + ' caps</td></tr>' +
-      '</tbody></table>' + footH + more + '</div>' +
+      '</tbody></table>' + footH + calFoot + more + '</div>' +
       '</div></section>';
   }
 
@@ -456,6 +473,10 @@
       return '<tr><td><span class="pname">' + esc(e.r.name) + '</span><div class="sub">board rank #' + e.r.rank + '</div></td>' +
         '<td><span class="tier ' + tierCls + '">' + e.tier + '</span></td><td>' + esc(e.reason) + '</td></tr>';
     }).join('');
+    var PS = DATA.plan_stress;
+    var stressBody = PS.map(function (s) {
+      return '<tr><td>' + esc(s.label) + '</td><td class="num">' + s.protocols + '</td><td class="num"><b>' + money(s.net_usd) + '</b></td><td class="num">' + money(s.tbill_usd) + '</td><td class="num">' + money(s.net_per_hour_usd) + '</td></tr>';
+    }).join('');
     return stripHtml() + tabsHtml() +
       '<p class="model-note">The board answers 198 separate questions — worth it, or not, one protocol at a time. This tab answers the one question left: <b>given the hours a week you actually have, which of them, together?</b> The plan takes the rows in the board\u2019s own efficiency order (net per hour at the scenario below) until your weekly time is spent, and it refuses to concentrate: no category family may hold more than ' + (PD.family_cap * 100).toFixed(0) + '% of the plan\u2019s weekly minutes and no chain more than ' + (PD.chain_cap * 100).toFixed(0) + '%, because the modelled drops are not independent. Every candidate it leaves out is named below with the constraint that bound it. Nothing here is a new number — each line is that row\u2019s own verdict, composed.</p>' +
       scenarioControlsHtml() +
@@ -472,7 +493,10 @@
       '<h3 class="section">Left out — and why</h3>' +
       '<p class="model-note">' + plan.excluded.length + ' candidates the plan did not take, each with its binding constraint. The ' + plan.skipCount + ' SKIP rows are never planned at any setting: at this scenario their fees eat the modelled drop.</p>' +
       (plan.excluded.length ? '<table class="plain"><thead><tr><th>Protocol</th><th>Verdict</th><th>Why it is out</th></tr></thead><tbody>' + excl + '</tbody></table>' : '') +
-      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and two of the radar\u2019s self-checks recompute them: plan totals and plan caps, on the Model tab.</p>';
+      '<h3 class="section">The default plan, stressed</h3>' +
+      '<p class="model-note">The plan above is at your scenario; this table is the default plan (' + usd(FD.deposit_usd) + ' a pick, ' + (FD.drop_share * 100).toFixed(1) + '% drop share, ' + FD.horizon_weeks + ' weeks, ' + PD.weekly_hours + ' h a week) rebuilt with its two most fragile assumptions halved in turn. The modelled drop is proportional to drop share × token odds, so the first two haircuts land on the same totals; the third compounds them. Read it plainly: as modelled the plan beats its T-bill (' + money(PS[0].net_usd) + ' against ' + money(PS[0].tbill_usd) + '); halving either assumption costs it that edge (' + money(PS[1].net_usd) + '), and halving both leaves ' + money(PS[3].net_usd) + ' — still ahead of its fees, behind the benchmark. A self-check rebuilds all four scenarios and compares every total.</p>' +
+      '<table class="plain"><thead><tr><th>Scenario</th><th class="num">Protocols</th><th class="num">Expected net</th><th class="num">T-bill, same capital</th><th class="num">Net / hour</th></tr></thead><tbody>' + stressBody + '</tbody></table>' +
+      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and three of the radar\u2019s self-checks recompute them: plan totals, plan caps and plan stress totals, on the Model tab.</p>';
   }
 
   function giantsTableHtml() {
@@ -579,7 +603,7 @@
       ['Tokenless age', 'ln(1+age), tested on the same peers', 'not used', missOf('+ tokenless')],
       ['Chain count', 'control — must not move value', 'not used', missOf('+ chain')],
       ['= Value if a token launches', 'TVL × fitted multiple', usd(r.if_launches_usd), 'half of held-out caps fall in ' + usd(r.if_launches_usd * Math.exp(VM.residual_q25)) + '–' + usd(r.if_launches_usd * Math.exp(VM.residual_q75))],
-      ['Token odds', 'logit on log(1+age) over ' + OM.peers + ' dated peers (Brier ' + DATA.odds_audit[1].cv_brier.toFixed(3) + ' vs ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' base rate)', '×' + r.token_odds.toFixed(3), ''],
+      ['Token odds', 'logit on log(1+age), recalibrated in five bins over ' + OM.peers + ' dated peers (Brier ' + SO.cv_brier.toFixed(3) + ' vs ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' base rate)', '×' + r.token_odds.toFixed(3), ''],
       ['= Implied value', 'P25–P75 ' + usd(r.implied_lo25_usd) + '–' + usd(r.implied_hi75_usd) + ' · P10–P90 ' + usd(r.implied_lo10_usd) + '–' + usd(r.implied_hi90_usd) + ' · rank ' + r.rank_lo + '–' + r.rank_hi + ' across 200 bootstrap refits', usd(r.implied_value_usd), ''],
     ].map(function (d) {
       return '<tr><td>' + esc(d[0]) + '<div class="sub">' + esc(d[1]) + '</div></td><td class="num">' + esc(d[2]) + '</td><td class="sub">' + esc(d[3]) + '</td></tr>';
@@ -607,7 +631,7 @@
       '<p class="model-note">Grey dots: the ' + VM.peers + ' tokened peers at their real TVL and market cap. Amber line: the fitted curve ln(mcap) = ' + VM.intercept.toFixed(3) + ' + ' + VM.slope.toFixed(3) + '·ln(TVL); dashed lines: its P25–P75 band. Amber rings: this protocol’s 8 nearest priced peers. Star: ' + esc(r.name) + ' at ' + usd(r.if_launches_usd) + ' if it launches. Fitted on all ' + VM.peers + ' peers, not drawn to fit this protocol.</p>' +
       '<h3 class="section">How the figure is made</h3>' +
       '<table class="plain"><thead><tr><th>Term</th><th class="num">Value</th><th>Evidence</th></tr></thead><tbody>' + deriv + '</tbody></table>' +
-      '<p class="model-note">Tested, not used: the category effect, 7-day growth, tokenless age and chain count were each fitted and held-out-tested on the same 128 peers and left out — the audit table on the board prints their misses. Growth and age still matter: they enter through the token odds, where the logit beats the base rate on both held-out tests.</p>' +
+      '<p class="model-note">Tested, not used: the category effect, 7-day growth, tokenless age and chain count were each fitted and held-out-tested on the same 128 peers and left out — the audit table on the board prints their misses. Growth and age still matter: they enter through the token odds, where the recalibrated logit beats the base rate on both held-out tests.</p>' +
       '<h3 class="section">Nearest priced peers — their tokens trade</h3>' +
       '<table class="plain"><thead><tr><th>Token</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Cap / TVL</th><th class="num">Cap ÷ held-out model</th></tr></thead><tbody>' + nearestPeers(r) + '</tbody></table>' +
       '<p class="model-note">The eight tokened protocols closest in size to this one. “Cap ÷ held-out model” is each peer’s real cap divided by what the curve predicted for it without ever seeing it — a peer at ×0.83 is what the curve gets nearly right; a peer at ×5 is what it misses by fivefold.</p>' +
@@ -685,24 +709,27 @@
       return '<tr><td>' + (c.pass ? '✓' : '✗') + ' ' + esc(c.name) + '</td><td>' + esc(c.detail) + '</td></tr>';
     }).join('');
     var oddsCurve = [45, 180, 365, 730, 1095, 1800].map(function (d) {
-      var o = 1 / (1 + Math.exp(-(OM.intercept + OM.coef_log_age * Math.log(1 + d))));
+      var o = oddsJs(1 / (1 + Math.exp(-(OM.intercept + OM.coef_log_age * Math.log(1 + d)))));
       return '<tr><td class="num">' + d + ' days</td><td class="num"><b>' + (o * 100).toFixed(1) + '%</b></td></tr>';
     }).join('');
+    var recalText = OM.recal
+      ? '<p>What the raw curve got wrong, and what fixed it: on its own, the smooth curve understated the oldest cohorts — peers tracked 3–4 years record a token 79% of the time, while the curve said about 62% at 3 years — and overstated the middle. The shipped odds therefore pass the curve through a five-bin recalibration fitted on the same ' + OM.peers + ' peers: from the youngest fifth of predictions to the oldest, the bins read <b>' + OM.recal.values.map(function (v) { return (v * 100).toFixed(1) + '%'; }).join(' · ') + '</b>. The recalibration is not assumed better — it is kept because it beats the raw curve on both held-out tests (Brier ' + SO.cv_brier.toFixed(3) + ' / ' + SO.wf_brier.toFixed(3) + ' against ' + PO.cv_brier.toFixed(3) + ' / ' + PO.wf_brier.toFixed(3) + '), and a self-check refuses the build if the model and the audit ever disagree about that. The step shape is the honest shape of the evidence: within a fifth of the curve, the snapshot cannot tell peers apart. A young protocol’s odds remain an interpolation across the fitted range, never an extrapolation past it: the fit reads all dated peers, young and old.</p>'
+      : '<p>Limitation, stated plainly: the smooth curve understates the oldest cohorts — peers tracked 3–4 years record a token 79% of the time, while the curve says about 62% at 3 years — so the oldest candidates’ implied values are conservative. And a young protocol’s odds are an interpolation across the fitted range, never an extrapolation past it: the fit reads all dated peers, young and old.</p>';
     return stripHtml() + tabsHtml() +
       '<article class="detail"><h2>The value model</h2>' +
-      '<p>Implied value = <b>fitted launch value × token odds</b>. The fitted launch value is a curve, not a multiple: over the ' + VM.peers + ' protocols whose token trades, log market cap is regressed on log TVL — <b>ln(mcap) = ' + VM.intercept.toFixed(3) + ' + ' + VM.slope.toFixed(3) + ' × ln(TVL)</b>. At $100M TVL the curve reads a multiple of ×' + VM.multiple_at_100m.toFixed(3) + '; at $2.75B it reads ×' + Math.exp(VM.intercept + (VM.slope - 1) * Math.log(2750000000)).toFixed(3) + ', because a token fetches less per TVL dollar the bigger the protocol is. A flat multiple — rev2’s model — misses held-out caps by ×5.07 leave-one-out and ×5.29 walk-forward; the curve misses by ×' + Math.exp(DATA.term_audit_base.loo_log).toFixed(2) + ' and ×' + Math.exp(DATA.term_audit_base.wf_log).toFixed(2) + '. The token odds are a logit on log(1 + tokenless age) over ' + OM.peers + ' protocols with a known listing date (Brier ' + DATA.odds_audit[1].cv_brier.toFixed(3) + ' against a ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' base rate). No protocol name appears anywhere in the model: rename every protocol in the snapshot and the ranking is unchanged.</p>' +
+      '<p>Implied value = <b>fitted launch value × token odds</b>. The fitted launch value is a curve, not a multiple: over the ' + VM.peers + ' protocols whose token trades, log market cap is regressed on log TVL — <b>ln(mcap) = ' + VM.intercept.toFixed(3) + ' + ' + VM.slope.toFixed(3) + ' × ln(TVL)</b>. At $100M TVL the curve reads a multiple of ×' + VM.multiple_at_100m.toFixed(3) + '; at $2.75B it reads ×' + Math.exp(VM.intercept + (VM.slope - 1) * Math.log(2750000000)).toFixed(3) + ', because a token fetches less per TVL dollar the bigger the protocol is. A flat multiple — rev2’s model — misses held-out caps by ×5.07 leave-one-out and ×5.29 walk-forward; the curve misses by ×' + Math.exp(DATA.term_audit_base.loo_log).toFixed(2) + ' and ×' + Math.exp(DATA.term_audit_base.wf_log).toFixed(2) + '. The token odds are a logit on log(1 + tokenless age), recalibrated in five bins against the rates peers actually recorded, over ' + OM.peers + ' protocols with a known listing date (Brier ' + SO.cv_brier.toFixed(3) + ' against a ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' base rate; the raw curve scores ' + PO.cv_brier.toFixed(3) + ' / ' + PO.wf_brier.toFixed(3) + ' and stays in the audit as tested, not kept). No protocol name appears anywhere in the model: rename every protocol in the snapshot and the ranking is unchanged.</p>' +
       '<p>A protocol joins the board when it records no token (both token identifiers null) and is not a wrapped, staked or bridged product of one that trades: its category is not Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking, Restaked BTC or CEX, its name carries no version suffix and no whole word wrapped, staked or staking, and it does not begin with an exchange\'s name. All ' + meta.watchlist + ' watchlist protocols qualify, and the board ranks every qualifier — ' + DATA.rows.length + ' in this snapshot, most of them below the $50M floor, because finding them early is the radar\'s job. The other ' + (DATA.coverage.total - DATA.rows.length) + ' protocols are accounted for on the Coverage tab, each with its reason.</p>' +
       '<h3 class="section">Held-out test — every term fitted and tested twice</h3>' +
       '<p>The 128 tokened peers are split two ways: leave-one-out (each peer predicted by a fit on the other 127) and walk-forward (peers listed earlier price the peers listed later). Error is the median absolute log error, shown as a typical miss factor — ×3.40 means the typical prediction is off by 3.4× either way. Read it plainly: the model ranks, it does not price. A term is kept only when it beats the size curve on both tests by more than 0.05 log units; nothing else cleared that bar, so the curve stands alone and the losers stay on the table with their misses.</p>' +
       evidenceHtml(false) +
       '<h3 class="section">Token odds — how long peers ran before recording one</h3>' +
-      '<p>Among the ' + OM.peers + ' protocols with a known listing date, ' + (OM.base_rate * 100).toFixed(1) + '% record a token. The logit turns age into odds:</p>' +
+      '<p>Among the ' + OM.peers + ' protocols with a known listing date, ' + (OM.base_rate * 100).toFixed(1) + '% record a token. The logit turns age into a curve; the recalibration then replaces each fifth of the curve with the token rate that fifth’s peers actually recorded:</p>' +
       '<table class="plain"><thead><tr><th class="num">Tokenless age</th><th class="num">Odds a token is recorded</th></tr></thead><tbody>' + oddsCurve + '</tbody></table>' +
-      '<p>Limitation, stated plainly: the smooth curve understates the oldest cohorts — peers tracked 3–4 years record a token 79% of the time, while the curve says about 62% at 3 years — so the oldest candidates’ implied values are conservative. And a young protocol’s odds are an interpolation across the fitted range, never an extrapolation past it: the fit reads all dated peers, young and old.</p>' +
+      recalText +
       '<h3 class="section">Farm economics — the scenario behind every verdict</h3>' +
       '<p>Modelled drop = implied value × drop share × deposit ÷ TVL; net of fees = drop − network fees (transactions only — capital is not a cost); the T-bill benchmark is 4% a year on the deposit. FARM means the net beats the T-bill and pays at least $25 an hour; MARGINAL means the net is positive but clears neither bar; SKIP means the fees eat the drop. At the default scenario (' + usd(FD.deposit_usd) + ', ' + (FD.drop_share * 100).toFixed(1) + '%, ' + FD.horizon_weeks + ' weeks) the board holds ' + DATA.farm_counts.farm + ' FARM, ' + DATA.farm_counts.marginal + ' MARGINAL and ' + DATA.farm_counts.skip + ' SKIP — move the deposit, share and horizon sliders on the board and every verdict re-prices from the same arithmetic.</p>' +
       '<h3 class="section">The plan layer — the verdicts, composed</h3>' +
-      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and two self-checks below — plan totals and plan caps — recompute the plan\u2019s sums and caps from its rows.</p>' +
+      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and three self-checks below — plan totals, plan caps and plan stress totals — recompute the plan\u2019s sums and caps from its rows. The stress table on the Plan tab rebuilds that default plan with its drop share halved, its token odds halved, and both: the net falls to ' + money(DATA.plan_stress[1].net_usd) + ' under either single haircut and ' + money(DATA.plan_stress[3].net_usd) + ' under both — ahead of its fees throughout, ahead of the T-bill only as modelled.</p>' +
       '<h3 class="section">Self-checks — ' + meta.checks_passed + '/' + meta.checks_total + ' pass</h3>' +
       '<table class="plain"><thead><tr><th>Check</th><th>Detail</th></tr></thead><tbody>' + checkRows + '</tbody></table></article>';
   }

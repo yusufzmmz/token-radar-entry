@@ -1,4 +1,4 @@
-# The Token Launch Radar model (rev6)
+# The Token Launch Radar model (rev7)
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
@@ -70,7 +70,9 @@ Rev2 priced with a flat median multiple (×0.214, shrunk by category) and
 valued the biggest protocols about 24× above what the fitted curve says
 their peers actually fetch — Steakhouse Financial: rev2 $1.64B, rev3
 if-launches $90.1M. The total implied value of the board falls from
-$8.48B (rev2) to $1.01B (rev3) for the same 198 rows. No protocol's name
+$8.48B (rev2) to $1.01B (rev3) for the same 198 rows. Rev7's
+recalibrated token odds (next section) re-price the same 198 rows at
+$0.93B in total. No protocol's name
 appears anywhere in the model. Rename every protocol in the snapshot and
 the ranking is unchanged; replace the snapshot and the fit, the board and
 the farm plans all move with it. Rows sort by implied value, then TVL,
@@ -85,25 +87,45 @@ over every protocol with a known listing date (645 here):
 logit P(token) = −4.003 + 0.639 × ln(1 + age in days)
 ```
 
-| Tokenless age | Odds a token is recorded |
-|---|---|
-| 45 days | 17.4% |
-| 180 days | 33.6% |
-| 1 year | 44.2% |
-| 2 years | 55.2% |
-| 3 years | 61.5% |
-| 5 years | 68.7% |
+**Rev7 — the curve, recalibrated.** On its own the smooth curve
+mis-states both tails: it understates the oldest cohorts (peers tracked
+3–4 years record a token 79% of the time, while the curve says about 62%
+at 3 years) and overstates the middle. So the shipped odds pass the
+curve through a five-bin recalibration fitted on the same 645 peers: the
+curve's predictions are sorted into five equal-count bins, and each
+bin's odds are replaced by the token rate its peers actually recorded,
+shrunk toward the bin's mean prediction with weight 20 and forced
+non-decreasing. On this snapshot the map is:
+
+```
+curve prediction   ≤0.404   ≤0.505   ≤0.568   ≤0.632    >0.632
+recalibrated odds   0.292    0.364    0.462    0.651     0.767
+```
+
+| Tokenless age | Curve alone | Odds a token is recorded (shipped) |
+|---|---|---|
+| 45 days | 17.4% | 29.2% |
+| 180 days | 33.6% | 29.2% |
+| 1 year | 44.2% | 36.4% |
+| 2 years | 55.2% | 46.2% |
+| 3 years | 61.5% | 65.1% |
+| 5 years | 68.7% | 76.7% |
+
+The recalibration is not assumed better — it ships only because it
+beats the raw curve on both held-out tests by more than the keep-rule's
+0.005 Brier (5-fold 0.218 vs 0.230; walk-forward 0.233 vs 0.277; the
+audit table below prints both rows, and a self-check refuses the build
+if the model and the audit ever disagree). A quadratic in log-age and a
+two-year hinge were tried against the same rule: both win the folds
+(0.218 / 0.220) and fail walk-forward (0.316 / 0.328) — tested, not
+kept. The step shape is the honest shape of the evidence: within a
+fifth of the curve, the snapshot cannot tell peers apart.
 
 The fit reads all dated peers, young and old, so a 45-day-old candidate's
 odds are an interpolation across the fitted range, never an extrapolation
 past it. A protocol with no listing date recorded is read at 180 days.
 This is a base rate from the snapshot's own record, not a prediction that
 a given protocol will issue a token.
-
-**Limitation, stated plainly:** the smooth curve understates the oldest
-cohorts — peers tracked 3–4 years record a token 79% of the time, while
-the curve says about 62% at 3 years — so the oldest candidates' implied
-values are conservative.
 
 ## Held-out validation — every term fitted and tested twice
 
@@ -138,15 +160,18 @@ hash, plus walk-forward; Brier score, lower is better):
 | Term, added in order | 5-fold | Walk-forward | Called right |
 |---|---|---|---|
 | base rate of peers | 0.251 | 0.321 | 46% |
-| logit on log(1+age) | **0.230** | **0.277** | 63% |
+| logit on log(1+age) | 0.230 | 0.277 | 63% |
+| logit, recalibrated in five bins | **0.218** | **0.233** | 67% |
 | logit + 7-day growth | 0.230 | 0.278 | 63% |
 | logit + category | 0.213 | 0.284 | 67% |
 | category base rate (2+ yrs) | 0.266 | 0.321 | 54% |
 
-The logit beats the base rate on both tests. Adding growth ties it in the
-folds and loses walk-forward by a hair; adding category wins the folds
-but loses walk-forward — neither addition beats age alone on both tests,
-so neither is kept.
+The logit beats the base rate on both tests, and the recalibration beats
+the logit on both — so the shipped odds are the recalibrated ones, and
+the raw curve stays on the table as tested, not kept. Adding growth ties
+the raw curve in the folds and loses walk-forward by a hair; adding
+category wins the folds but loses walk-forward — neither addition beats
+the shipped odds on both tests, so neither is kept.
 
 ## Ranges — and whether they are honest
 
@@ -159,6 +184,18 @@ are asked how often the later-listed half's real caps land inside them.
 Measured on 48 later-listed caps: **52.1% inside P25–P75 (stated 50%)**
 and **66.7% inside P10–P90 (stated 80%)**. The wide band under-covers
 later listings — the range is honest about that miss.
+
+**Rev7 — tuning the levels was tried, and failed its test.** The 95
+dated tokened peers were split by listing date into three slices (fit
+the earliest 38, calibrate on the next 28, test on the latest 29).
+Levels chosen on the middle slice to hit the stated coverage —
+[0.370, 0.715] for the narrow band, [0.080, 0.870] for the wide one —
+were then measured once on the latest slice, which neither the fit nor
+the tuning ever saw: the tuned levels covered **20.7% / 69.0%**, the raw
+quantile levels **44.8% / 72.4%** on the same slice. Tuning overfits the
+middle years and loses on both bands, so the bands keep their raw
+levels; the attempt is printed here and on the dashboard, and a
+self-check asserts the shipped choice still follows this evidence.
 
 Bootstrap (200 refits of the value model on resampled peers, seeded so two
 runs are byte-identical): intercept ±1.61, slope ±0.09. Each row carries
@@ -229,7 +266,7 @@ breakeven token odds  = fees / (if-launches × share × deposit / TVL)
 exit rule = withdraw if TVL falls below 80% of the snapshot TVL
 ```
 
-At the default scenario the board holds 29 FARM, 84 MARGINAL and 85 SKIP.
+At the default scenario the board holds 24 FARM, 85 MARGINAL and 89 SKIP.
 Fees count transactions only; capital is not a cost. The ten steps: set up,
 verify the app before touching it, fund, read the risk, the core action,
 deepen once, a weekly touch, the exit-rule watch, records, and the claim.
@@ -268,14 +305,33 @@ miss away from zero. Setup minutes are totalled, not budgeted — a farmer
 staggers setups across the first weeks; the cadence is the commitment
 that repeats. At the default scenario and budget the plan holds **12
 protocols** (3.0 h/week of cadence, 20 h of one-off setup), deploys
-$120,000 of scenario capital, and prices at **$2,299 of expected net
+$120,000 of scenario capital, and prices at **$2,350 of expected net
 against $1,108 from the same capital in a 4% T-bill** — a blended
-$41.06 an hour. The picks are the board's most efficient rows, not its
+$41.96 an hour. The picks are the board's most efficient rows, not its
 biggest: at a $10,000 deposit the giants' modelled drops are small
 (rank 1's own verdict is SKIP), and the plan inherits that arithmetic
-rather than decorating it. Two of the fifteen self-checks recompute the
-plan from its rows — its totals must be the sum of its items inside the
-stated weekly budget, and neither cap may be breached.
+rather than decorating it. Three of the eighteen self-checks recompute
+the plan from its rows — its totals must be the sum of its items inside
+the stated weekly budget, neither cap may be breached, and the stress
+table below must rebuild to its printed totals.
+
+**Rev7 — the plan, stressed.** The default plan is also rebuilt with
+its two most fragile assumptions halved in turn (the stress table on
+the Plan tab; a fourth screenshot shows it). The modelled drop is
+proportional to drop share × token odds, so the first two haircuts land
+on the same totals; the third compounds them:
+
+| Scenario | Protocols | Expected net | T-bill, same capital | Net / hour |
+|---|---|---|---|---|
+| as modelled | 12 | $2,350 | $1,108 | $41.96 |
+| drop share halved | 12 | $969 | $1,108 | $17.30 |
+| token odds halved | 12 | $969 | $1,108 | $17.30 |
+| both halved | 12 | $382 | $1,108 | $6.83 |
+
+Read plainly: halving either assumption already costs the plan its edge
+over the T-bill; halving both leaves it ahead of its fees and behind
+the benchmark. The stress table invents nothing — each row is the same
+plan builder at adjusted inputs.
 
 ## What the model does not claim
 
