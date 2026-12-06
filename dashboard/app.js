@@ -367,7 +367,7 @@
         '<td class="num ' + (fm.perHour >= 0 ? 'pos' : 'neg') + '"><b>' + money(fm.perHour) + '</b></td></tr>';
     }).join('');
     var scenarioNote = state.tier === 'farm' ? 'Filtered to FARM verdict · sorted by net / hour, high to low' : 'Verdicts at a ' + usd(state.dep) + ' deposit, ' + (state.share * 100).toFixed(1) + '% drop share, ' + state.weeks + ' weeks — move the sliders to re-price the board';
-    return stripHtml() + statsHtml() + planStripHtml(planNow) + giantsStripHtml() + evidenceHtml(true) + tabsHtml() +
+    return stripHtml() + statsHtml() + planStripHtml(planNow) + tabsHtml() +
       '<section class="controls tier-row">' +
       tierTab('all', 'All', DATA.rows.length) + tierTab('farm', 'Farm', liveCounts.farm) + tierTab('marginal', 'Marginal', liveCounts.marginal) + tierTab('skip', 'Skip', liveCounts.skip) +
       '<span class="spacer"></span><span class="count">' + scenarioNote + '</span>' +
@@ -388,7 +388,7 @@
       '</section>' +
       (rows.length ? '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table>'
         : '<div class="empty">No protocol matches that filter. Loosen it — the radar holds ' + DATA.rows.length + ' candidates.</div>') +
-      coverageSummaryHtml();
+      giantsStripHtml() + evidenceHtml(true) + coverageSummaryHtml();
   }
 
   // Ten giants: biggest already-tokened protocols by TVL with a recorded

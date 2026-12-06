@@ -1,4 +1,4 @@
-# The Token Launch Radar model (rev5)
+# The Token Launch Radar model (rev6)
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
