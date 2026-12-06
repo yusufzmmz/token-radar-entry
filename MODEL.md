@@ -1,4 +1,4 @@
-# The Token Launch Radar model (rev4)
+# The Token Launch Radar model (rev5)
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
@@ -237,6 +237,45 @@ Weekly steps run once a week for the horizon, so fees and minutes scale
 with it — the dashboard recomputes every verdict live from the same
 arithmetic when the reader moves the deposit, share or horizon sliders,
 and the board can be exported as CSV or JSON at the chosen scenario.
+
+## The plan — the verdicts, composed (rev5)
+
+The farm verdicts above are per-row and independent. A farmer's binding
+constraint is the time they can give the farms every week, so rev5 adds a
+plan layer that composes the rows' own arithmetic into one portfolio —
+no new model, no new numbers. Each row's plan already splits its time
+into a one-off setup (100 fixed minutes) and a weekly cadence (15 minutes
+a week); the reader's budget is hours per week of cadence (default 3).
+
+```
+candidates   = rows whose verdict at the scenario is FARM
+               (plus MARGINAL rows when the reader allows them)
+order        = net per hour at the scenario, then net, then slug
+a row joins  = while its weekly cadence fits the remaining budget AND
+               its category family stays ≤ 40% of the plan's weekly
+               minutes AND its first chain stays ≤ 50%
+left out     = every unpicked candidate is listed with the constraint
+               that bound it (weekly time full / category cap / chain
+               cap / FARM-only setting); SKIP rows are never planned
+plan totals  = sums of the picked rows' own figures; the basket's T-bill
+               is the per-row benchmark summed over the capital the plan
+               deploys (the scenario deposit into each pick)
+```
+
+The caps exist because the modelled drops are not independent: a plan
+that spends its whole week on one family or one chain is one snapshot
+miss away from zero. Setup minutes are totalled, not budgeted — a farmer
+staggers setups across the first weeks; the cadence is the commitment
+that repeats. At the default scenario and budget the plan holds **12
+protocols** (3.0 h/week of cadence, 20 h of one-off setup), deploys
+$120,000 of scenario capital, and prices at **$2,299 of expected net
+against $1,108 from the same capital in a 4% T-bill** — a blended
+$41.06 an hour. The picks are the board's most efficient rows, not its
+biggest: at a $10,000 deposit the giants' modelled drops are small
+(rank 1's own verdict is SKIP), and the plan inherits that arithmetic
+rather than decorating it. Two of the fifteen self-checks recompute the
+plan from its rows — its totals must be the sum of its items inside the
+stated weekly budget, and neither cap may be breached.
 
 ## What the model does not claim
 

@@ -1017,6 +1017,194 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
 }
 
 // ---------------------------------------------------------------------------
+// The plan layer (rev5). The board's verdicts are per-row and independent;
+// a farmer's binding constraint is the time they can give the farms every
+// week, and 198 independent yes/no answers do not compose into a course
+// of action. buildPlan composes the rows' own farm arithmetic into one
+// portfolio. Each row's plan has a one-off setup (its fixed minutes) and
+// a weekly cadence (its weekly minutes); the reader's budget is hours
+// per week of cadence. Candidates — FARM rows, plus MARGINAL rows when
+// the reader allows them — are taken greedily by net per hour (the
+// model's own efficiency number, over the whole horizon) until the
+// weekly budget is spent, under two diversification caps measured on the
+// same weekly minutes: no category family may hold more than 40% of the
+// plan's weekly time and no first chain more than 50%, because the
+// modelled drops are not independent — one protocol's snapshot miss must
+// not zero the whole plan. Every candidate the plan leaves out is named
+// with the constraint that bound it, so the plan is auditable the way
+// the coverage ledger made the board auditable. The plan invents no
+// numbers: each item's fees, minutes and net are farmMath at the same
+// scenario, and the basket's T-bill is the per-row benchmark summed over
+// the same capital the plan deploys (the scenario deposit into each
+// pick). Setup minutes are reported as a total, not budgeted: a farmer
+// staggers setups across the first weeks, but the cadence is forever.
+
+export const PLAN_DEFAULT_WEEKLY_HOURS = 3;
+export const PLAN_FAMILY_CAP = 0.4;
+export const PLAN_CHAIN_CAP = 0.5;
+
+export interface PlanItem {
+  slug: string;
+  rank: number;
+  name: string;
+  family: string;
+  chain: string;
+  tier: FarmTier;
+  minutes: number;
+  weekly_minutes: number;
+  fees_usd: number;
+  net_usd: number;
+  net_per_hour_usd: number;
+}
+
+export interface PlanExclusion {
+  slug: string;
+  rank: number;
+  name: string;
+  tier: FarmTier;
+  reason: string;
+}
+
+export interface PlanResult {
+  deposit_usd: number;
+  drop_share: number;
+  horizon_weeks: number;
+  weekly_hours_budget: number;
+  include_marginal: boolean;
+  items: PlanItem[];
+  excluded: PlanExclusion[];
+  skip_count: number;
+  totals: {
+    protocols: number;
+    minutes: number;
+    weekly_minutes: number;
+    setup_minutes: number;
+    fees_usd: number;
+    net_usd: number;
+    tbill_usd: number;
+    capital_usd: number;
+    net_per_hour_usd: number;
+  };
+}
+
+export function buildPlan(
+  rows: BoardRow[],
+  deposit: number,
+  share: number,
+  weeks: number,
+  weeklyHours: number,
+  includeMarginal: boolean,
+): PlanResult {
+  const budgetMin = Math.round(weeklyHours * 60);
+  const famCapMin = PLAN_FAMILY_CAP * budgetMin;
+  const chainCapMin = PLAN_CHAIN_CAP * budgetMin;
+  const scored = rows.map((r) => {
+    const fm = farmMath(
+      r.implied_value_usd,
+      r.if_launches_usd,
+      r.tvl_usd,
+      {
+        txs_fixed: r.farm_txs_fixed,
+        txs_weekly: r.farm_txs_weekly,
+        minutes_fixed: r.farm_minutes_fixed,
+        minutes_weekly: r.farm_minutes_weekly,
+        gas_max_usd: r.farm_gas_max_usd,
+      },
+      deposit,
+      share,
+      weeks,
+    );
+    return { r, fm, family: familyOf(r.category), chain: r.chains[0] ?? 'Ethereum' };
+  });
+  const candidates = scored
+    .filter((s) => s.fm.tier === 'FARM' || (includeMarginal && s.fm.tier === 'MARGINAL'))
+    .sort(
+      (a, b) =>
+        b.fm.net_per_hour_usd - a.fm.net_per_hour_usd ||
+        b.fm.net_usd - a.fm.net_usd ||
+        (a.r.slug < b.r.slug ? -1 : a.r.slug > b.r.slug ? 1 : 0),
+    );
+  const items: PlanItem[] = [];
+  const excluded: PlanExclusion[] = [];
+  const famMin = new Map<string, number>();
+  const chainMin = new Map<string, number>();
+  let usedWeeklyMin = 0;
+  for (const s of candidates) {
+    const wm = s.r.farm_minutes_weekly;
+    const famUsed = famMin.get(s.family) ?? 0;
+    const chainUsed = chainMin.get(s.chain) ?? 0;
+    let reason: string | null = null;
+    if (usedWeeklyMin + wm > budgetMin) {
+      reason = `weekly time full — the plan has ${budgetMin - usedWeeklyMin} min a week left and this row's cadence needs ${wm} min a week`;
+    } else if (famUsed + wm > famCapMin) {
+      reason = `category cap — ${s.family} already holds ${famUsed} of the ${Math.floor(famCapMin)} weekly minutes allowed (40% of the plan)`;
+    } else if (chainUsed + wm > chainCapMin) {
+      reason = `chain cap — ${s.chain} already holds ${chainUsed} of the ${Math.floor(chainCapMin)} weekly minutes allowed (50% of the plan)`;
+    }
+    if (reason !== null) {
+      excluded.push({ slug: s.r.slug, rank: s.r.rank, name: s.r.name, tier: s.fm.tier, reason });
+      continue;
+    }
+    items.push({
+      slug: s.r.slug,
+      rank: s.r.rank,
+      name: s.r.name,
+      family: s.family,
+      chain: s.chain,
+      tier: s.fm.tier,
+      minutes: s.fm.minutes,
+      weekly_minutes: wm,
+      fees_usd: s.fm.fees_max_usd,
+      net_usd: s.fm.net_usd,
+      net_per_hour_usd: s.fm.net_per_hour_usd,
+    });
+    usedWeeklyMin += wm;
+    famMin.set(s.family, famUsed + wm);
+    chainMin.set(s.chain, chainUsed + wm);
+  }
+  if (!includeMarginal) {
+    for (const s of scored) {
+      if (s.fm.tier === 'MARGINAL') {
+        excluded.push({
+          slug: s.r.slug,
+          rank: s.r.rank,
+          name: s.r.name,
+          tier: s.fm.tier,
+          reason: 'the plan is set to FARM rows only — allow MARGINAL rows to consider it',
+        });
+      }
+    }
+  }
+  excluded.sort((a, b) => a.rank - b.rank);
+  const fees = Math.round(items.reduce((a, i) => a + i.fees_usd, 0) * 100) / 100;
+  const net = Math.round(items.reduce((a, i) => a + i.net_usd, 0) * 100) / 100;
+  const totalMin = items.reduce((a, i) => a + i.minutes, 0);
+  const setupMin = items.reduce((a, i) => a + (i.minutes - i.weekly_minutes * weeks), 0);
+  const tbillPerRow = Math.round(deposit * TBILL_RATE * (weeks / 52) * 100) / 100;
+  return {
+    deposit_usd: deposit,
+    drop_share: share,
+    horizon_weeks: weeks,
+    weekly_hours_budget: weeklyHours,
+    include_marginal: includeMarginal,
+    items,
+    excluded,
+    skip_count: scored.filter((s) => s.fm.tier === 'SKIP').length,
+    totals: {
+      protocols: items.length,
+      minutes: totalMin,
+      weekly_minutes: usedWeeklyMin,
+      setup_minutes: setupMin,
+      fees_usd: fees,
+      net_usd: net,
+      tbill_usd: Math.round(tbillPerRow * items.length * 100) / 100,
+      capital_usd: deposit * items.length,
+      net_per_hour_usd: totalMin === 0 ? 0 : Math.round((net / (totalMin / 60)) * 100) / 100,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Coverage: every protocol in the snapshot, accounted for exactly once.
 
 export interface CoverageRow {
@@ -1269,6 +1457,40 @@ export function runChecks(
     pass: sum === totalImplied,
     detail: `board rows sum to $${sum.toLocaleString('en-US')} = the printed total`,
   });
+  // The plan layer is checked like everything else: its printed totals
+  // must be the sum of its own rows, inside the weekly budget it states.
+  const plan = buildPlan(rows, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks, PLAN_DEFAULT_WEEKLY_HOURS, true);
+  const planNet = Math.round(plan.items.reduce((a, i) => a + i.net_usd, 0) * 100) / 100;
+  const planFees = Math.round(plan.items.reduce((a, i) => a + i.fees_usd, 0) * 100) / 100;
+  const planMin = plan.items.reduce((a, i) => a + i.minutes, 0);
+  const planWeekly = plan.items.reduce((a, i) => a + i.weekly_minutes, 0);
+  checks.push({
+    name: 'plan totals',
+    pass:
+      plan.items.length > 0 &&
+      planMin === plan.totals.minutes &&
+      planWeekly === plan.totals.weekly_minutes &&
+      planWeekly <= PLAN_DEFAULT_WEEKLY_HOURS * 60 &&
+      Math.abs(planNet - plan.totals.net_usd) < 0.011 &&
+      Math.abs(planFees - plan.totals.fees_usd) < 0.011 &&
+      plan.items.length + plan.excluded.length + plan.skip_count === rows.length,
+    detail: `the default ${PLAN_DEFAULT_WEEKLY_HOURS} h/week plan holds ${plan.items.length} protocols on ${planWeekly} weekly minutes, and its totals are the sum of its rows; every board row is in it, excluded with a reason, or SKIP`,
+  });
+  const budgetMin = PLAN_DEFAULT_WEEKLY_HOURS * 60;
+  const famMin = new Map<string, number>();
+  const chainMin = new Map<string, number>();
+  for (const i of plan.items) {
+    famMin.set(i.family, (famMin.get(i.family) ?? 0) + i.weekly_minutes);
+    chainMin.set(i.chain, (chainMin.get(i.chain) ?? 0) + i.weekly_minutes);
+  }
+  const capBreach =
+    [...famMin.values()].some((m) => m > PLAN_FAMILY_CAP * budgetMin + 1e-9) ||
+    [...chainMin.values()].some((m) => m > PLAN_CHAIN_CAP * budgetMin + 1e-9);
+  checks.push({
+    name: 'plan caps',
+    pass: !capBreach,
+    detail: `no category family over ${(PLAN_FAMILY_CAP * 100).toFixed(0)}% of the plan's weekly minutes, no chain over ${(PLAN_CHAIN_CAP * 100).toFixed(0)}%`,
+  });
   checks.push({
     name: 'build checksum',
     pass: /^[0-9a-f]{8}$/.test(checksum),
@@ -1300,6 +1522,8 @@ export interface RadarData {
   odds_audit_base: { cv_brier: number; wf_brier: number };
   range_honesty: { p25_75_pct: number; p10_90_pct: number; test_n: number };
   farm_defaults: { deposit_usd: number; drop_share: number; horizon_weeks: number; tbill_rate: number; hourly_bar_usd: number };
+  plan_defaults: { weekly_hours: number; family_cap: number; chain_cap: number };
+  plan: PlanResult;
   farm_counts: { farm: number; marginal: number; skip: number };
   rows: BoardRow[];
   live: LiveRow[];
@@ -1363,6 +1587,8 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
       tbill_rate: TBILL_RATE,
       hourly_bar_usd: FARM_HOURLY_BAR_USD,
     },
+    plan_defaults: { weekly_hours: PLAN_DEFAULT_WEEKLY_HOURS, family_cap: PLAN_FAMILY_CAP, chain_cap: PLAN_CHAIN_CAP },
+    plan: buildPlan(rows, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks, PLAN_DEFAULT_WEEKLY_HOURS, true),
     farm_counts: farmCounts,
     rows,
     live: liveRows(snapshot),

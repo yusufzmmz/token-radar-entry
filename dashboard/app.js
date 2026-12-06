@@ -1,10 +1,15 @@
-// Token Launch Radar — the page (rev3). Reads window.RADAR (data.js,
+// Token Launch Radar — the page (rev5). Reads window.RADAR (data.js,
 // written by main.ts from the same board board.json carries) and renders:
 // the ranked board with out-of-sample evidence and farm-verdict filters,
 // one protocol's detail (derivation, nearest priced peers, farm verdict
 // with benchmarks and a 10-step plan), the already-trading contrast set,
-// the coverage ledger for all 758 protocols, plus a Model tab that states
-// the fitted value model, its held-out audits, and the token-odds logit.
+// the coverage ledger for all 758 protocols, a Model tab that states
+// the fitted value model, its held-out audits, and the token-odds logit —
+// and a Plan tab that composes the board's per-row verdicts into one
+// weekly farm plan under the reader's hours budget, with diversification
+// caps and a named reason for every candidate it leaves out. The plan
+// arithmetic mirrors lib/model.ts buildPlan exactly, the way farmMath
+// mirrors the model's verdicts.
 // No network: every byte shown ships in data.js. The strip recomputes
 // every row's implied value in this browser from the fitted coefficients
 // and compares it with board.json, so a mismatch would show here.
@@ -17,7 +22,8 @@
   if (!DATA || !app) return;
 
   var FD = DATA.farm_defaults;
-  var state = { tab: 'board', q: '', cat: 'all', chain: 'all', wl: false, sort: 'rank', dir: 1, slug: null, cov: 'all', covq: '', tier: 'all', list: 'all', dep: FD.deposit_usd, share: FD.drop_share, weeks: FD.horizon_weeks };
+  var PD = DATA.plan_defaults;
+  var state = { tab: 'board', q: '', cat: 'all', chain: 'all', wl: false, sort: 'rank', dir: 1, slug: null, cov: 'all', covq: '', tier: 'all', list: 'all', dep: FD.deposit_usd, share: FD.drop_share, weeks: FD.horizon_weeks, ph: PD.weekly_hours, pm: 1 };
   (function fromHash() {
     var h = new URLSearchParams(location.hash.replace(/^#/, ''));
     if (h.get('tab')) state.tab = h.get('tab');
@@ -33,6 +39,8 @@
     if (h.get('dep')) state.dep = parseInt(h.get('dep'), 10) || FD.deposit_usd;
     if (h.get('share')) state.share = parseFloat(h.get('share')) || FD.drop_share;
     if (h.get('weeks')) state.weeks = parseInt(h.get('weeks'), 10) || FD.horizon_weeks;
+    if (h.get('ph')) state.ph = parseFloat(h.get('ph')) || PD.weekly_hours;
+    if (h.get('pm')) state.pm = h.get('pm') === '0' ? 0 : 1;
   })();
 
   function esc(s) {
@@ -101,6 +109,62 @@
     var beShare = r.implied_value_usd * dep === 0 ? 1 : Math.min(1, feesMax / ((r.implied_value_usd * dep) / r.tvl_usd));
     var beOdds = r.if_launches_usd * share * dep === 0 ? 1 : Math.min(1, feesMax / ((r.if_launches_usd * share * dep) / r.tvl_usd));
     return { drop: Math.round(drop * 100) / 100, feesMax: feesMax, net: net, tbill: tbill, minutes: minutes, perHour: perHour, tier: tier, beShare: Math.round(beShare * 1000) / 1000, beOdds: Math.round(beOdds * 1000) / 1000, txs: txs };
+  }
+
+  // The plan layer, mirrored from lib/model.ts buildPlan: compose the
+  // rows' verdicts at the current scenario into one weekly portfolio.
+  function familyOfJs(cat) {
+    switch (cat) {
+      case 'Lending': case 'CDP': return 'lending';
+      case 'Dexs': case 'Dex Aggregator': return 'dex';
+      case 'Yield': case 'Yield Aggregator': case 'Leveraged Farming': return 'yield';
+      case 'Derivatives': case 'Perps': return 'derivatives';
+      case 'RWA': case 'RWA Lending': return 'rwa';
+      default: return 'other';
+    }
+  }
+  function buildPlanJs() {
+    var budgetMin = Math.round(state.ph * 60);
+    var famCap = PD.family_cap * budgetMin, chainCap = PD.chain_cap * budgetMin;
+    var scored = DATA.rows.map(function (r) {
+      return { r: r, fm: farmMath(r, state.dep, state.share, state.weeks), family: familyOfJs(r.category), chain: r.chains[0] || 'Ethereum' };
+    });
+    var cands = scored.filter(function (s) { return s.fm.tier === 'FARM' || (state.pm === 1 && s.fm.tier === 'MARGINAL'); });
+    cands.sort(function (a, b) { return b.fm.perHour - a.fm.perHour || b.fm.net - a.fm.net || (a.r.slug < b.r.slug ? -1 : a.r.slug > b.r.slug ? 1 : 0); });
+    var items = [], excluded = [], famMin = {}, chainMin = {}, usedW = 0;
+    cands.forEach(function (s) {
+      var wm = s.r.farm_minutes_weekly;
+      var fu = famMin[s.family] || 0, cu = chainMin[s.chain] || 0;
+      var reason = null;
+      if (usedW + wm > budgetMin) reason = 'weekly time full — the plan has ' + (budgetMin - usedW) + ' min a week left and this row\u2019s cadence needs ' + wm + ' min a week';
+      else if (fu + wm > famCap) reason = 'category cap — ' + s.family + ' already holds ' + fu + ' of the ' + Math.floor(famCap) + ' weekly minutes allowed (40% of the plan)';
+      else if (cu + wm > chainCap) reason = 'chain cap — ' + s.chain + ' already holds ' + cu + ' of the ' + Math.floor(chainCap) + ' weekly minutes allowed (50% of the plan)';
+      if (reason) { excluded.push({ r: s.r, tier: s.fm.tier, reason: reason }); return; }
+      items.push({ r: s.r, fm: s.fm, family: s.family, chain: s.chain });
+      usedW += wm; famMin[s.family] = fu + wm; chainMin[s.chain] = cu + wm;
+    });
+    if (state.pm !== 1) scored.forEach(function (s) {
+      if (s.fm.tier === 'MARGINAL') excluded.push({ r: s.r, tier: s.fm.tier, reason: 'the plan is set to FARM rows only — allow MARGINAL rows to consider it' });
+    });
+    excluded.sort(function (a, b) { return a.r.rank - b.r.rank; });
+    var fees = 0, net = 0, totalMin = 0, setupMin = 0;
+    items.forEach(function (i) { fees += i.fm.feesMax; net += i.fm.net; totalMin += i.fm.minutes; setupMin += i.r.farm_minutes_fixed; });
+    var tbillRow = Math.round(state.dep * FD.tbill_rate * (state.weeks / 52) * 100) / 100;
+    return {
+      items: items, excluded: excluded,
+      skipCount: scored.filter(function (s) { return s.fm.tier === 'SKIP'; }).length,
+      totals: {
+        protocols: items.length, weeklyMin: usedW, totalMin: totalMin, setupMin: setupMin,
+        fees: Math.round(fees * 100) / 100, net: Math.round(net * 100) / 100,
+        tbill: Math.round(tbillRow * items.length * 100) / 100, capital: state.dep * items.length,
+        perHour: totalMin === 0 ? 0 : Math.round((net / (totalMin / 60)) * 100) / 100,
+      },
+    };
+  }
+  function planSetJs(plan) {
+    var set = {};
+    plan.items.forEach(function (i) { set[i.r.slug] = 1; });
+    return set;
   }
 
   // Recompute every row's implied value in this browser from the fitted
@@ -226,16 +290,18 @@
     function tab(id, label) {
       return '<button class="tab" data-tab="' + id + '" aria-selected="' + (state.tab === id && !state.slug ? 'true' : 'false') + '">' + label + '</button>';
     }
-    return '<nav class="tabs">' + tab('board', 'Pre-token board') + tab('live', 'Already trading') + tab('coverage', 'Coverage · 758') + tab('model', 'The model') + '</nav>';
+    return '<nav class="tabs">' + tab('board', 'Pre-token board') + tab('plan', 'Your plan') + tab('live', 'Already trading') + tab('coverage', 'Coverage · 758') + tab('model', 'The model') + '</nav>';
   }
 
   function tierOf(r) { return farmMath(r, state.dep, state.share, state.weeks).tier; }
 
   function filteredRows() {
+    var planSet = state.list === 'plan' ? planSetJs(buildPlanJs()) : null;
     var rows = DATA.rows.filter(function (r) {
       if (state.wl && !r.on_watchlist) return false;
       if (state.list === 'watchlist' && !r.on_watchlist) return false;
       if (state.list === 'early' && r.on_watchlist) return false;
+      if (state.list === 'plan' && !planSet[r.slug]) return false;
       if (state.tier !== 'all' && tierOf(r) !== state.tier.toUpperCase()) return false;
       if (state.cat !== 'all' && (r.category || '(uncategorised)') !== state.cat) return false;
       if (state.chain !== 'all' && r.chains.indexOf(state.chain) === -1) return false;
@@ -266,6 +332,8 @@
       return list.map(function (x) { return '<option value="' + esc(x) + '"' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
     }
     var rows = filteredRows();
+    var planNow = buildPlanJs();
+    var inPlan = planSetJs(planNow);
     var fc = DATA.farm_counts;
     var liveCounts = { farm: 0, marginal: 0, skip: 0 };
     DATA.rows.forEach(function (r) { liveCounts[tierOf(r).toLowerCase()]++; });
@@ -287,7 +355,7 @@
       var fm = farmMath(r, state.dep, state.share, state.weeks);
       var tierCls = fm.tier === 'FARM' ? 't-farm' : fm.tier === 'MARGINAL' ? 't-marg' : 't-skip';
       return '<tr data-slug="' + esc(r.slug) + '"><td class="num rank">' + r.rank + '</td>' +
-        '<td><span class="pname">' + esc(r.name) + '</span>' + (r.on_watchlist ? '<span class="wl">watchlist</span>' : '<span class="wl early">early</span>') +
+        '<td><span class="pname">' + esc(r.name) + '</span>' + (r.on_watchlist ? '<span class="wl">watchlist</span>' : '<span class="wl early">early</span>') + (inPlan[r.slug] ? '<span class="wl plan">in your plan</span>' : '') +
         '<div class="sub">' + esc(r.chains.join(' · ')) + '</div></td>' +
         '<td class="num">' + usd(r.tvl_usd) + '</td>' +
         '<td class="num ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg') + '">' + pct7d(r.change_7d) + '</td>' +
@@ -299,7 +367,7 @@
         '<td class="num ' + (fm.perHour >= 0 ? 'pos' : 'neg') + '"><b>' + money(fm.perHour) + '</b></td></tr>';
     }).join('');
     var scenarioNote = state.tier === 'farm' ? 'Filtered to FARM verdict · sorted by net / hour, high to low' : 'Verdicts at a ' + usd(state.dep) + ' deposit, ' + (state.share * 100).toFixed(1) + '% drop share, ' + state.weeks + ' weeks — move the sliders to re-price the board';
-    return stripHtml() + statsHtml() + giantsStripHtml() + evidenceHtml(true) + tabsHtml() +
+    return stripHtml() + statsHtml() + planStripHtml(planNow) + giantsStripHtml() + evidenceHtml(true) + tabsHtml() +
       '<section class="controls tier-row">' +
       tierTab('all', 'All', DATA.rows.length) + tierTab('farm', 'Farm', liveCounts.farm) + tierTab('marginal', 'Marginal', liveCounts.marginal) + tierTab('skip', 'Skip', liveCounts.skip) +
       '<span class="spacer"></span><span class="count">' + scenarioNote + '</span>' +
@@ -308,7 +376,7 @@
       '<label>Search <input type="search" id="q" value="' + esc(state.q) + '" placeholder="name or slug"></label>' +
       '<label>Category <select id="cat"><option value="all">all</option>' + opts(cats, state.cat) + '</select></label>' +
       '<label>Chain <select id="chain"><option value="all">all</option>' + opts(chains, state.chain) + '</select></label>' +
-      '<label>List <select id="list"><option value="all"' + (state.list === 'all' ? ' selected' : '') + '>all 198</option><option value="watchlist"' + (state.list === 'watchlist' ? ' selected' : '') + '>watchlist 40</option><option value="early"' + (state.list === 'early' ? ' selected' : '') + '>early, below $50M</option></select></label>' +
+      '<label>List <select id="list"><option value="all"' + (state.list === 'all' ? ' selected' : '') + '>all 198</option><option value="watchlist"' + (state.list === 'watchlist' ? ' selected' : '') + '>watchlist 40</option><option value="early"' + (state.list === 'early' ? ' selected' : '') + '>early, below $50M</option><option value="plan"' + (state.list === 'plan' ? ' selected' : '') + '>in your plan</option></select></label>' +
       '<label><input type="checkbox" id="wl"' + (state.wl ? ' checked' : '') + '> watchlist only</label>' +
       '<span class="spacer"></span><button class="mini" id="dl-csv">CSV</button><button class="mini" id="dl-json">JSON</button>' +
       '</section>' +
@@ -337,6 +405,74 @@
     var g = giants();
     var names = g.top.slice(0, 5).map(function (x) { return esc(x.name) + ' <b>' + usd(x.mcap_usd) + '</b>'; }).join(' · ');
     return '<section class="strip strip-giants" role="status"><span><b>Set aside, priced:</b> the 10 biggest already-tokened protocols hold <b>' + usd(g.total) + '</b> combined — ' + names + ' · and 5 more. <b>Never ranked:</b> their tokens already trade. <button class="linklike" data-goto-live>Full 10 on the Already trading tab →</button></span></section>';
+  }
+
+  function planStripHtml(plan) {
+    var t = plan.totals;
+    return '<section class="strip strip-plan" role="status"><span><b>Your plan at this scenario:</b> ' +
+      '<b>' + t.protocols + ' protocols</b> on <b>' + (t.weeklyMin / 60).toFixed(1) + ' h a week</b> · expected net <b>' + money(t.net) + '</b> against <b>' + money(t.tbill) + '</b> from the same ' + usd(t.capital) + ' in a 4% T-bill · blended <b>' + money(t.perHour) + ' an hour</b>. ' +
+      'The board\u2019s verdicts, composed under your time budget — <button class="linklike" data-goto-plan>Open the Plan tab →</button></span></section>';
+  }
+
+  function scenarioControlsHtml() {
+    return '<section class="controls scenario">' +
+      '<label>Deposit <select id="dep"><option value="1000"' + (state.dep === 1000 ? ' selected' : '') + '>$1,000</option><option value="10000"' + (state.dep === 10000 ? ' selected' : '') + '>$10,000</option><option value="30000"' + (state.dep === 30000 ? ' selected' : '') + '>$30,000</option></select></label>' +
+      '<label>Drop share <input type="range" id="share" min="1" max="14" step="0.5" value="' + (state.share * 100) + '"> <b id="share-v">' + (state.share * 100).toFixed(1) + '%</b></label>' +
+      '<label>Horizon <input type="range" id="weeks" min="4" max="26" step="1" value="' + state.weeks + '"> <b id="weeks-v">' + state.weeks + ' wk</b></label>' +
+      '<span class="spacer"></span></section>';
+  }
+
+  // The Plan tab: the board's verdicts composed into one weekly portfolio.
+  function planHtml() {
+    var plan = buildPlanJs();
+    var t = plan.totals;
+    var cells = [
+      ['Protocols in the plan', String(t.protocols)],
+      ['Weekly cadence', (t.weeklyMin / 60).toFixed(1) + ' h / wk'],
+      ['One-off setup', (t.setupMin / 60).toFixed(1) + ' h, staggered'],
+      ['Capital deployed', usd(t.capital)],
+      ['Fees over ' + state.weeks + ' wk', money(t.fees)],
+      ['Expected net', money(t.net)],
+      ['Same capital in a 4% T-bill', money(t.tbill)],
+      ['Blended net per hour', money(t.perHour)],
+    ].map(function (c) { return '<div class="cell"><div class="k">' + c[0] + '</div><div class="v">' + esc(c[1]) + '</div></div>'; }).join('');
+    var verdict = t.net > t.tbill
+      ? 'The plan beats its own benchmark: ' + money(t.net) + ' of expected net against ' + money(t.tbill) + ' from the same capital in a T-bill — and it pays ' + money(t.perHour) + ' an hour against the ' + money(FD.hourly_bar_usd) + ' bar the board holds a single farm to.'
+      : 'At this scenario the plan does not beat its own benchmark: ' + money(t.net) + ' of expected net against ' + money(t.tbill) + ' from the same capital in a T-bill. Raise the deposit or the drop share, or give it more weekly time — the plan rebuilds as you move the controls.';
+    var body = plan.items.map(function (i, ix) {
+      var fm = i.fm;
+      var tierCls = fm.tier === 'FARM' ? 't-farm' : fm.tier === 'MARGINAL' ? 't-marg' : 't-skip';
+      return '<tr data-slug="' + esc(i.r.slug) + '"><td class="num rank">' + (ix + 1) + '</td>' +
+        '<td><span class="pname">' + esc(i.r.name) + '</span><div class="sub">board rank #' + i.r.rank + ' · ' + esc(i.family) + ' · ' + esc(i.chain) + '</div></td>' +
+        '<td><span class="tier ' + tierCls + '">' + fm.tier + '</span></td>' +
+        '<td class="num">' + i.r.farm_minutes_weekly + ' min</td>' +
+        '<td class="num">' + (fm.minutes / 60).toFixed(1) + ' h</td>' +
+        '<td class="num">' + money(fm.feesMax) + '</td>' +
+        '<td class="num"><b>' + money(fm.net) + '</b></td>' +
+        '<td class="num">' + money(fm.perHour) + '</td></tr>';
+    }).join('');
+    var excl = plan.excluded.map(function (e) {
+      var tierCls = e.tier === 'FARM' ? 't-farm' : 't-marg';
+      return '<tr><td><span class="pname">' + esc(e.r.name) + '</span><div class="sub">board rank #' + e.r.rank + '</div></td>' +
+        '<td><span class="tier ' + tierCls + '">' + e.tier + '</span></td><td>' + esc(e.reason) + '</td></tr>';
+    }).join('');
+    return stripHtml() + tabsHtml() +
+      '<p class="model-note">The board answers 198 separate questions — worth it, or not, one protocol at a time. This tab answers the one question left: <b>given the hours a week you actually have, which of them, together?</b> The plan takes the rows in the board\u2019s own efficiency order (net per hour at the scenario below) until your weekly time is spent, and it refuses to concentrate: no category family may hold more than ' + (PD.family_cap * 100).toFixed(0) + '% of the plan\u2019s weekly minutes and no chain more than ' + (PD.chain_cap * 100).toFixed(0) + '%, because the modelled drops are not independent. Every candidate it leaves out is named below with the constraint that bound it. Nothing here is a new number — each line is that row\u2019s own verdict, composed.</p>' +
+      scenarioControlsHtml() +
+      '<section class="controls scenario">' +
+      '<label>Your time <input type="range" id="phours" min="1" max="10" step="0.5" value="' + state.ph + '"> <b id="phours-v">' + state.ph.toFixed(1) + ' h/wk</b></label>' +
+      '<label><input type="checkbox" id="pmarg"' + (state.pm === 1 ? ' checked' : '') + '> allow MARGINAL rows</label>' +
+      '<span class="spacer"></span><span class="count">scenario deposit goes into <b>each</b> pick — capital is ' + usd(state.dep) + ' × picks</span>' +
+      '</section>' +
+      '<div class="verdict"><b>' + esc(verdict) + '</b></div>' +
+      '<div class="grid">' + cells + '</div>' +
+      '<h3 class="section">The plan — in the order the radar would work it</h3>' +
+      (plan.items.length ? '<table><thead><tr><th class="num">Plan #</th><th>Protocol</th><th>Verdict</th><th class="num">Weekly</th><th class="num">Total time</th><th class="num">Fees</th><th class="num">Expected net</th><th class="num">Net / hour</th></tr></thead><tbody>' + body + '</tbody></table>'
+        : '<div class="empty">No row clears the bar at this scenario — the plan is empty rather than padded. Loosen the scenario or the weekly time.</div>') +
+      '<h3 class="section">Left out — and why</h3>' +
+      '<p class="model-note">' + plan.excluded.length + ' candidates the plan did not take, each with its binding constraint. The ' + plan.skipCount + ' SKIP rows are never planned at any setting: at this scenario their fees eat the modelled drop.</p>' +
+      (plan.excluded.length ? '<table class="plain"><thead><tr><th>Protocol</th><th>Verdict</th><th>Why it is out</th></tr></thead><tbody>' + excl + '</tbody></table>' : '') +
+      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and two of the radar\u2019s self-checks recompute them: plan totals and plan caps, on the Model tab.</p>';
   }
 
   function giantsTableHtml() {
@@ -565,6 +701,8 @@
       '<p>Limitation, stated plainly: the smooth curve understates the oldest cohorts — peers tracked 3–4 years record a token 79% of the time, while the curve says about 62% at 3 years — so the oldest candidates’ implied values are conservative. And a young protocol’s odds are an interpolation across the fitted range, never an extrapolation past it: the fit reads all dated peers, young and old.</p>' +
       '<h3 class="section">Farm economics — the scenario behind every verdict</h3>' +
       '<p>Modelled drop = implied value × drop share × deposit ÷ TVL; net of fees = drop − network fees (transactions only — capital is not a cost); the T-bill benchmark is 4% a year on the deposit. FARM means the net beats the T-bill and pays at least $25 an hour; MARGINAL means the net is positive but clears neither bar; SKIP means the fees eat the drop. At the default scenario (' + usd(FD.deposit_usd) + ', ' + (FD.drop_share * 100).toFixed(1) + '%, ' + FD.horizon_weeks + ' weeks) the board holds ' + DATA.farm_counts.farm + ' FARM, ' + DATA.farm_counts.marginal + ' MARGINAL and ' + DATA.farm_counts.skip + ' SKIP — move the deposit, share and horizon sliders on the board and every verdict re-prices from the same arithmetic.</p>' +
+      '<h3 class="section">The plan layer — the verdicts, composed</h3>' +
+      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and two self-checks below — plan totals and plan caps — recompute the plan\u2019s sums and caps from its rows.</p>' +
       '<h3 class="section">Self-checks — ' + meta.checks_passed + '/' + meta.checks_total + ' pass</h3>' +
       '<table class="plain"><thead><tr><th>Check</th><th>Detail</th></tr></thead><tbody>' + checkRows + '</tbody></table></article>';
   }
@@ -604,6 +742,7 @@
   function render() {
     var row = state.slug ? DATA.rows.find(function (r) { return r.slug === state.slug; }) : null;
     if (row) app.innerHTML = detailHtml(row);
+    else if (state.tab === 'plan') app.innerHTML = planHtml();
     else if (state.tab === 'live') app.innerHTML = liveHtml();
     else if (state.tab === 'coverage') app.innerHTML = coverageHtml();
     else if (state.tab === 'model') app.innerHTML = modelHtml();
@@ -627,6 +766,12 @@
     if (back) back.addEventListener('click', function () { state.slug = null; render(); });
     var gotoModel = document.querySelector('[data-goto-model]');
     if (gotoModel) gotoModel.addEventListener('click', function () { state.tab = 'model'; render(); window.scrollTo(0, 0); });
+    var gotoPlan = document.querySelector('[data-goto-plan]');
+    if (gotoPlan) gotoPlan.addEventListener('click', function () { state.tab = 'plan'; state.slug = null; render(); window.scrollTo(0, 0); });
+    var phours = document.getElementById('phours');
+    if (phours) phours.addEventListener('input', function () { state.ph = parseFloat(phours.value); var v = document.getElementById('phours-v'); if (v) v.textContent = (+phours.value).toFixed(1) + ' h/wk'; render(); });
+    var pmarg = document.getElementById('pmarg');
+    if (pmarg) pmarg.addEventListener('change', function () { state.pm = pmarg.checked ? 1 : 0; render(); });
     var gotoLive = document.querySelector('[data-goto-live]');
     if (gotoLive) gotoLive.addEventListener('click', function () { state.tab = 'live'; render(); window.scrollTo(0, 0); });
     var goto = document.getElementById('goto-coverage');

@@ -193,6 +193,9 @@ code { background: var(--panel-2); border: 1px solid var(--line); border-radius:
 }
 .mini:hover { border-color: var(--amber); color: var(--amber); }
 .wl.early { background: rgba(147, 165, 196, .1); color: var(--dim); border-color: rgba(147, 165, 196, .4); }
+.wl.plan { background: rgba(74, 222, 128, .13); color: var(--green); border-color: rgba(74, 222, 128, .45); }
+.strip-plan { background: #0f2416; border-color: #245232; color: #c9ecd2; }
+.strip-plan b { color: #fff; }
 .bigval {
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
   padding: 14px 16px; margin: 14px 0;
