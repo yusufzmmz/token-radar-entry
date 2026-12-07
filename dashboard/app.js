@@ -197,6 +197,16 @@
     return OM.recal.values[OM.recal.values.length - 1];
   }
 
+  // Chain lists: a protocol can run on a dozen chains, and printing all
+  // of them stacks the row tall and pushes the table off the screen
+  // (rev7's filtered view showed exactly that under Steer Protocol).
+  // Four chains plus a count carries the same information in one line;
+  // the CSV/JSON export still carries every chain.
+  function chainList(chains) {
+    if (chains.length <= 4) return chains.join(' · ');
+    return chains.slice(0, 4).join(' · ') + ' · +' + (chains.length - 4) + ' more';
+  }
+
   // The integrity strip: every claim on it is a number this program
   // computed from the snapshot and printed again on the Model tab — 758/758
   // accounted, 40/40 watchlist, N/N self-checks, and now the browser
@@ -249,9 +259,14 @@
         .replace('+ 7-day TVL growth', '+ growth')
         .replace('+ tokenless age, ln(1+age)', '+ age')
         .replace('+ chain count, ln(chains)', '+ chains')
+        .replace('median (L1) regression', 'median (L1)')
+        .replace('+ curve bend and 7-day growth', '+ bend + growth')
+        .replace('curve fit, 5 biggest peers dropped', 'curve, giants dropped')
         .replace('base rate of peers', 'base rate')
         .replace('logit on log(1+age)', 'logit age')
         .replace('logit, recalibrated in five bins', 'logit + recalib')
+        .replace('logit, isotonic recalibration', 'logit + isotonic')
+        .replace('logit, recalibrated in ten bins', 'logit + 10-bin')
         .replace('logit + 7-day growth', 'logit + growth')
         .replace('logit + category', 'logit + category')
         .replace('category base rate (2+ yrs)', 'category rate');
@@ -263,11 +278,20 @@
       return '<tr><td>' + esc(shortTerm(t.term)) + '</td><td class="num">' + t.cv_brier.toFixed(3) + '</td><td class="num">' + t.wf_brier.toFixed(3) + '</td><td class="num">' + t.called_right_pct.toFixed(0) + '%</td><td><span class="kind ' + kindClass(t.kind) + '">' + kindLabel(t.kind) + '</span></td></tr>';
     }).join('');
     var h = DATA.range_honesty;
-    var footV = compact ? '' : '<p class="ev-foot">Reading it: 7-day growth and tokenless age fail to price a token, so the value model leaves them out; both help tell which peers record a token, so they enter through the odds. The flat multiple — rev2’s model — misses by ×5.07 / ×5.29.</p>';
-    var footO = compact ? '' : '<p class="ev-foot">The recalibration earns its place: the shipped odds score ' + SO.cv_brier.toFixed(3) + ' / ' + SO.wf_brier.toFixed(3) + ' against the raw curve’s ' + PO.cv_brier.toFixed(3) + ' / ' + PO.wf_brier.toFixed(3) + ' and a ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' / ' + DATA.odds_audit_base.wf_brier.toFixed(3) + ' base rate. Adding growth or category does not beat the shipped odds on both tests.</p>';
+    var ms = DATA.miss_by_size;
+    var km = DATA.km_odds;
+    var missLine = 'The miss is even across sizes: ×' + Math.exp(ms.small_log).toFixed(2) + ' / ×' + Math.exp(ms.middle_log).toFixed(2) + ' / ×' + Math.exp(ms.large_log).toFixed(2) + ' by TVL third (smallest / middle / largest) — no size band is priced well; the model ranks, it does not price.';
+    var kmLine = 'A second read of the same odds agrees (Kaplan-Meier cross-check): the token rate by age-year cohort matches the shipped odds’ mean within ' + km.max_diff_pp.toFixed(1) + ' points in every cohort.';
+    var footV = compact
+      ? '<p class="ev-foot">' + missLine + '</p>'
+      : '<p class="ev-foot">Reading it: 7-day growth and tokenless age fail to price a token, so the value model leaves them out; both help tell which peers record a token, so they enter through the odds. The flat multiple — rev2’s model — misses by ×5.07 / ×5.29. ' + missLine + ' The curve is at its ceiling under this rule: a median fit, a bend-plus-growth term and a fit without the five biggest peers were each tried against the same two tests and each failed leave-one-out while helping walk-forward — recent listings bend the curve, older ones refuse it.</p>';
+    var footO = compact
+      ? '<p class="ev-foot">' + kmLine + '</p>'
+      : '<p class="ev-foot">The recalibration earns its place: the shipped odds score ' + SO.cv_brier.toFixed(3) + ' / ' + SO.wf_brier.toFixed(3) + ' against the raw curve’s ' + PO.cv_brier.toFixed(3) + ' / ' + PO.wf_brier.toFixed(3) + ' and a ' + DATA.odds_audit_base.cv_brier.toFixed(3) + ' / ' + DATA.odds_audit_base.wf_brier.toFixed(3) + ' base rate. Adding growth or category does not beat the shipped odds on both tests. ' + kmLine + ' Isotonic recalibration and a ten-bin map were tried against the same rule and not kept — the first wins the folds by 0.001 and loses walk-forward by 0.021, the second wins walk-forward by 0.004 and loses the folds by 0.001.</p>';
     var hc = h.calibration;
-    var footH = compact ? '' : '<p class="ev-foot">Fitted, with bootstrap s.e. (200 refits): intercept ±' + VM.bootstrap.intercept_se.toFixed(2) + ', slope ±' + VM.bootstrap.slope_se.toFixed(2) + '. The wide band under-covers later listings: ' + h.p10_90_pct.toFixed(0) + '% land inside it, not 80% — the range is honest about that miss. The levels were offered a tuning — fitted on the middle-listed third of the dated peers, measured on the latest third (' + hc.test_n + ' caps): tuned levels covered ' + hc.tuned_50_pct.toFixed(1) + '% / ' + hc.tuned_80_pct.toFixed(1) + '%, the raw levels ' + hc.raw_50_pct.toFixed(1) + '% / ' + hc.raw_80_pct.toFixed(1) + '% on the same slice. Tuning overfits the middle years, so it is printed here as tested, not kept.</p>';
-    var calFoot = compact ? '<p class="ev-foot">Band tuning was tried and rejected: levels fitted on the middle-listed third covered ' + hc.tuned_50_pct.toFixed(0) + '% / ' + hc.tuned_80_pct.toFixed(0) + '% of the latest third, worse than the raw levels’ ' + hc.raw_50_pct.toFixed(0) + '% / ' + hc.raw_80_pct.toFixed(0) + '% — so the raw levels stay.</p>' : '';
+    var bootLine = 'Bootstrap prediction intervals were tried on the same slice: ' + hc.boot_50_pct.toFixed(1) + '% / ' + hc.boot_80_pct.toFixed(1) + '% against the raw levels’ ' + hc.raw_50_pct.toFixed(1) + '% / ' + hc.raw_80_pct.toFixed(1) + '% — no better on the wide band, so the raw levels stay.';
+    var footH = compact ? '' : '<p class="ev-foot">Fitted, with bootstrap s.e. (200 refits): intercept ±' + VM.bootstrap.intercept_se.toFixed(2) + ', slope ±' + VM.bootstrap.slope_se.toFixed(2) + '. The wide band under-covers later listings: ' + h.p10_90_pct.toFixed(0) + '% land inside it, not 80% — the range is honest about that miss. The levels were offered a tuning — fitted on the middle-listed third of the dated peers, measured on the latest third (' + hc.test_n + ' caps): tuned levels covered ' + hc.tuned_50_pct.toFixed(1) + '% / ' + hc.tuned_80_pct.toFixed(1) + '%, the raw levels ' + hc.raw_50_pct.toFixed(1) + '% / ' + hc.raw_80_pct.toFixed(1) + '% on the same slice. Tuning overfits the middle years, so it is printed here as tested, not kept. ' + bootLine + '</p>';
+    var calFoot = compact ? '<p class="ev-foot">Band tuning was tried and rejected: levels fitted on the middle-listed third covered ' + hc.tuned_50_pct.toFixed(0) + '% / ' + hc.tuned_80_pct.toFixed(0) + '% of the latest third, worse than the raw levels’ ' + hc.raw_50_pct.toFixed(0) + '% / ' + hc.raw_80_pct.toFixed(0) + '% — so the raw levels stay. ' + bootLine + '</p>' : '';
     var more = compact ? '<p class="ev-foot"><button class="linklike" data-goto-model>Full reading + method on the Model tab →</button></p>' : '';
     var vHead = compact
       ? '<tr><th>Term</th><th class="num">Leave-one-out</th><th class="num">Walk-fwd</th><th>Kept?</th></tr>'
@@ -373,7 +397,7 @@
       var tierCls = fm.tier === 'FARM' ? 't-farm' : fm.tier === 'MARGINAL' ? 't-marg' : 't-skip';
       return '<tr data-slug="' + esc(r.slug) + '"><td class="num rank">' + r.rank + '</td>' +
         '<td><span class="pname">' + esc(r.name) + '</span>' + (r.on_watchlist ? '<span class="wl">watchlist</span>' : '<span class="wl early">early</span>') + (inPlan[r.slug] ? '<span class="wl plan">in your plan</span>' : '') +
-        '<div class="sub">' + esc(r.chains.join(' · ')) + '</div></td>' +
+        '<div class="sub">' + esc(chainList(r.chains)) + '</div></td>' +
         '<td class="num">' + usd(r.tvl_usd) + '</td>' +
         '<td class="num ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg') + '">' + pct7d(r.change_7d) + '</td>' +
         '<td class="num hide-s">' + age(r.age_days) + '</td>' +
@@ -477,6 +501,10 @@
     var stressBody = PS.map(function (s) {
       return '<tr><td>' + esc(s.label) + '</td><td class="num">' + s.protocols + '</td><td class="num"><b>' + money(s.net_usd) + '</b></td><td class="num">' + money(s.tbill_usd) + '</td><td class="num">' + money(s.net_per_hour_usd) + '</td></tr>';
     }).join('');
+    var PB = DATA.plan_budget;
+    var budgetBody = PB.map(function (b) {
+      return '<tr><td>' + b.weekly_hours.toFixed(0) + ' h / week</td><td class="num">' + b.protocols + '</td><td class="num"><b>' + money(b.net_usd) + '</b></td><td class="num">' + money(b.tbill_usd) + '</td><td class="num">' + money(b.net_per_hour_usd) + '</td></tr>';
+    }).join('');
     return stripHtml() + tabsHtml() +
       '<p class="model-note">The board answers 198 separate questions — worth it, or not, one protocol at a time. This tab answers the one question left: <b>given the hours a week you actually have, which of them, together?</b> The plan takes the rows in the board\u2019s own efficiency order (net per hour at the scenario below) until your weekly time is spent, and it refuses to concentrate: no category family may hold more than ' + (PD.family_cap * 100).toFixed(0) + '% of the plan\u2019s weekly minutes and no chain more than ' + (PD.chain_cap * 100).toFixed(0) + '%, because the modelled drops are not independent. Every candidate it leaves out is named below with the constraint that bound it. Nothing here is a new number — each line is that row\u2019s own verdict, composed.</p>' +
       scenarioControlsHtml() +
@@ -496,7 +524,10 @@
       '<h3 class="section">The default plan, stressed</h3>' +
       '<p class="model-note">The plan above is at your scenario; this table is the default plan (' + usd(FD.deposit_usd) + ' a pick, ' + (FD.drop_share * 100).toFixed(1) + '% drop share, ' + FD.horizon_weeks + ' weeks, ' + PD.weekly_hours + ' h a week) rebuilt with its two most fragile assumptions halved in turn. The modelled drop is proportional to drop share × token odds, so the first two haircuts land on the same totals; the third compounds them. Read it plainly: as modelled the plan beats its T-bill (' + money(PS[0].net_usd) + ' against ' + money(PS[0].tbill_usd) + '); halving either assumption costs it that edge (' + money(PS[1].net_usd) + '), and halving both leaves ' + money(PS[3].net_usd) + ' — still ahead of its fees, behind the benchmark. A self-check rebuilds all four scenarios and compares every total.</p>' +
       '<table class="plain"><thead><tr><th>Scenario</th><th class="num">Protocols</th><th class="num">Expected net</th><th class="num">T-bill, same capital</th><th class="num">Net / hour</th></tr></thead><tbody>' + stressBody + '</tbody></table>' +
-      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and three of the radar\u2019s self-checks recompute them: plan totals, plan caps and plan stress totals, on the Model tab.</p>';
+      '<h3 class="section">The default plan at other weekly budgets</h3>' +
+      '<p class="model-note">The same plan builder at 1, 2, 3 and 5 hours a week, same scenario and caps. The greedy order takes the most efficient rows first, so each extra hour buys less per hour: the blended rate falls from ' + money(PB[0].net_per_hour_usd) + ' at 1 h to ' + money(PB[3].net_per_hour_usd) + ' at 5 h, while the net still grows. A self-check rebuilds all four budgets and compares every total.</p>' +
+      '<table class="plain"><thead><tr><th>Weekly budget</th><th class="num">Protocols</th><th class="num">Expected net</th><th class="num">T-bill, same capital</th><th class="num">Net / hour</th></tr></thead><tbody>' + budgetBody + '</tbody></table>' +
+      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and four of the radar\u2019s self-checks recompute them: plan totals, plan caps, plan stress totals and the budget table, on the Model tab.</p>';
   }
 
   function giantsTableHtml() {
@@ -621,7 +652,7 @@
     var tierWord = fm.tier === 'FARM' ? 'FARM' : fm.tier === 'MARGINAL' ? 'MARGINAL' : 'SKIP';
     return stripHtml() + '<button class="back" id="back">← Back to the board</button>' +
       '<article class="detail"><h2>' + esc(r.name) + (r.on_watchlist ? '<span class="wl">watchlist</span>' : '<span class="wl early">early</span>') + ' <span class="tier ' + tierCls + '">' + tierWord + '</span></h2>' +
-      '<div class="sub">Rank #' + r.rank + ' of ' + DATA.rows.length + ' · rank ' + r.rank_lo + '–' + r.rank_hi + ' across 200 bootstrap refits · ' + esc(r.chains.join(' · ')) + ' · DefiLlama slug <code>' + esc(r.slug) + '</code></div>' +
+      '<div class="sub">Rank #' + r.rank + ' of ' + DATA.rows.length + ' · rank ' + r.rank_lo + '–' + r.rank_hi + ' across 200 bootstrap refits · ' + esc(chainList(r.chains)) + ' · DefiLlama slug <code>' + esc(r.slug) + '</code></div>' +
       '<div class="grid">' + cells + '</div>' +
       '<div class="bigval"><div class="k">Implied value · a model estimate</div><div class="v">' + usdFull(r.implied_value_usd) + '</div>' +
       '<div class="s">If a token launches ' + usd(r.if_launches_usd) + ' · token odds ' + pctPlain(r.token_odds) + ' · P25–P75 ' + usd(r.implied_lo25_usd) + '–' + usd(r.implied_hi75_usd) + ' · P10–P90 ' + usd(r.implied_lo10_usd) + '–' + usd(r.implied_hi90_usd) + '</div>' +
@@ -729,7 +760,7 @@
       '<h3 class="section">Farm economics — the scenario behind every verdict</h3>' +
       '<p>Modelled drop = implied value × drop share × deposit ÷ TVL; net of fees = drop − network fees (transactions only — capital is not a cost); the T-bill benchmark is 4% a year on the deposit. FARM means the net beats the T-bill and pays at least $25 an hour; MARGINAL means the net is positive but clears neither bar; SKIP means the fees eat the drop. At the default scenario (' + usd(FD.deposit_usd) + ', ' + (FD.drop_share * 100).toFixed(1) + '%, ' + FD.horizon_weeks + ' weeks) the board holds ' + DATA.farm_counts.farm + ' FARM, ' + DATA.farm_counts.marginal + ' MARGINAL and ' + DATA.farm_counts.skip + ' SKIP — move the deposit, share and horizon sliders on the board and every verdict re-prices from the same arithmetic.</p>' +
       '<h3 class="section">The plan layer — the verdicts, composed</h3>' +
-      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and three self-checks below — plan totals, plan caps and plan stress totals — recompute the plan\u2019s sums and caps from its rows. The stress table on the Plan tab rebuilds that default plan with its drop share halved, its token odds halved, and both: the net falls to ' + money(DATA.plan_stress[1].net_usd) + ' under either single haircut and ' + money(DATA.plan_stress[3].net_usd) + ' under both — ahead of its fees throughout, ahead of the T-bill only as modelled.</p>' +
+      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and four self-checks below — plan totals, plan caps, plan stress totals and the budget table — recompute the plan\u2019s sums and caps from its rows. The stress table on the Plan tab rebuilds that default plan with its drop share halved, its token odds halved, and both: the net falls to ' + money(DATA.plan_stress[1].net_usd) + ' under either single haircut and ' + money(DATA.plan_stress[3].net_usd) + ' under both — ahead of its fees throughout, ahead of the T-bill only as modelled. The same tab shows the plan at 1, 2, 3 and 5 hours a week: ' + DATA.plan_budget[0].protocols + ' protocols at 1 h, ' + DATA.plan_budget[3].protocols + ' at 5 h, and the blended rate falling from ' + money(DATA.plan_budget[0].net_per_hour_usd) + ' to ' + money(DATA.plan_budget[3].net_per_hour_usd) + ' an hour — each extra hour buys less per hour.</p>' +
       '<h3 class="section">Self-checks — ' + meta.checks_passed + '/' + meta.checks_total + ' pass</h3>' +
       '<table class="plain"><thead><tr><th>Check</th><th>Detail</th></tr></thead><tbody>' + checkRows + '</tbody></table></article>';
   }

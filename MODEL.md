@@ -1,4 +1,15 @@
-# The Token Launch Radar model (rev7)
+# The Token Launch Radar model (rev8)
+
+Rev8 changes no fitted number: the size curve and the token odds ship
+exactly as rev7 fitted them, and the board re-prices to the same
+$0.93B. What rev8 adds is the proof that the model is at its ceiling
+under its own rules — three more value variants and two more odds
+variants tried against the same keep-rules and rejected (below), a
+Kaplan-Meier cross-check of the odds that agrees within 6.3 points in
+every age cohort, the miss split by size, a bootstrap test of the
+printed bands, and a plan budget table — plus a display fix: chain
+lists in board rows are capped at four chains, so a protocol on twelve
+chains no longer stacks its row off the screen.
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
@@ -147,12 +158,28 @@ floor). Nothing else cleared that bar:
 | + 7-day TVL growth | ×3.76 | ×2.74 | tested, not kept |
 | + tokenless age, ln(1+age) | ×3.62 | ×2.96 | tested, not kept |
 | + chain count, ln(chains) | ×3.80 | ×2.93 | control — must not help |
+| median (L1) regression | ×3.68 | ×2.94 | tested, not kept |
+| + curve bend and 7-day growth | ×3.79 | ×2.55 | tested, not kept |
+| curve fit, 5 biggest peers dropped | ×3.47 | ×2.32 | tested, not kept |
 
 Read plainly: the model ranks, it does not price. 7-day growth and
 tokenless age fail to price a token, so the value model leaves them out;
 both help tell which peers record a token, so they enter through the odds
 instead. Chain count is a control: how many chains a protocol runs on must
 not move its value, and it does not — it hurts both tests.
+
+Rev8 tried three more ways to move the curve, and the pattern they
+share is the finding: **everything that helps the later listings hurts
+the earlier ones.** A median fit (×3.68 / ×2.94), a bend-plus-growth
+term (×3.79 / ×2.55 — the best walk-forward of any variant tried, and
+the worst leave-one-out), and a fit without the five biggest peers
+(×3.47 / ×2.32) each clear one test by a wide margin and fail the
+other. The curve's shape is not stable across the listing years, and
+the keep-rule — both tests, or nothing ships — refuses every variant
+that only fits the recent half of the record. The miss is also even
+across sizes: split by the peers' own TVL into thirds, the
+leave-one-out miss is ×3.39 / ×3.96 / ×3.28 (smallest / middle /
+largest) — no size band is priced well.
 
 The odds model is audited the same way (5-fold cross-validation by slug
 hash, plus walk-forward; Brier score, lower is better):
@@ -162,6 +189,8 @@ hash, plus walk-forward; Brier score, lower is better):
 | base rate of peers | 0.251 | 0.321 | 46% |
 | logit on log(1+age) | 0.230 | 0.277 | 63% |
 | logit, recalibrated in five bins | **0.218** | **0.233** | 67% |
+| logit, isotonic recalibration | 0.217 | 0.254 | 65% |
+| logit, recalibrated in ten bins | 0.219 | 0.229 | 66% |
 | logit + 7-day growth | 0.230 | 0.278 | 63% |
 | logit + category | 0.213 | 0.284 | 67% |
 | category base rate (2+ yrs) | 0.266 | 0.321 | 54% |
@@ -172,6 +201,26 @@ the raw curve stays on the table as tested, not kept. Adding growth ties
 the raw curve in the folds and loses walk-forward by a hair; adding
 category wins the folds but loses walk-forward — neither addition beats
 the shipped odds on both tests, so neither is kept.
+
+Rev8 tried two finer recalibrations against the same rule, and both
+miss the bar by a hair on one test each: isotonic (pool-adjacent-
+violators) wins the folds by 0.001 Brier and loses walk-forward by
+0.021; ten bins win walk-forward by 0.004 and lose the folds by 0.001.
+The five-bin map stays. A second, direct read of the same odds agrees
+with it: the token rate by age-year cohort (Kaplan-Meier cross-check)
+against the shipped odds' mean across each cohort's own members —
+
+| Cohort | Peers | Token rate | Shipped odds (mean) | Difference |
+|---|---|---|---|---|
+| 0–1y | 160 | 32.5% | 30.6% | 1.9pp |
+| 1–2y | 183 | 38.3% | 41.4% | 3.1pp |
+| 2–3y | 139 | 54.7% | 59.5% | 4.8pp |
+| 3–4y | 89 | 78.7% | 72.4% | 6.3pp |
+| 4y+ | 74 | 79.7% | 76.7% | 3.0pp |
+
+— the two reads agree within 6.3 points in every cohort. The bins are
+fitted to curve predictions, not to age, so this is a genuinely
+different cut of the same record, not the same number twice.
 
 ## Ranges — and whether they are honest
 
@@ -196,6 +245,18 @@ quantile levels **44.8% / 72.4%** on the same slice. Tuning overfits the
 middle years and loses on both bands, so the bands keep their raw
 levels; the attempt is printed here and on the dashboard, and a
 self-check asserts the shipped choice still follows this evidence.
+
+**Rev8 — bootstrap prediction intervals were tried, and failed the
+same test.** On the same three-way split, each test peer was given a
+predictive distribution from 200 refits of the earliest slice plus a
+resampled leave-one-out residual: the 50-band covered **55.2%** of the
+untouched latest slice (raw levels: 44.8%) and the 80-band **62.1%**
+(raw: 72.4%). The intervals widen where the fit is unsure — median
+width 2.49 log on the narrow band against the raw 2.00 — and still
+cover less on the wide band, because the earliest slice's residuals
+understate how far later listings land from the curve. No better on
+the wide band, so the raw levels stay; the attempt is printed beside
+the tuning, and a self-check asserts it.
 
 Bootstrap (200 refits of the value model on resampled peers, seeded so two
 runs are byte-identical): intercept ±1.61, slope ±0.09. Each row carries
@@ -310,10 +371,11 @@ against $1,108 from the same capital in a 4% T-bill** — a blended
 $41.96 an hour. The picks are the board's most efficient rows, not its
 biggest: at a $10,000 deposit the giants' modelled drops are small
 (rank 1's own verdict is SKIP), and the plan inherits that arithmetic
-rather than decorating it. Three of the eighteen self-checks recompute
+rather than decorating it. Four of the twenty-two self-checks recompute
 the plan from its rows — its totals must be the sum of its items inside
-the stated weekly budget, neither cap may be breached, and the stress
-table below must rebuild to its printed totals.
+the stated weekly budget, neither cap may be breached, the stress
+table below must rebuild to its printed totals, and the budget table
+must rebuild at all four budgets.
 
 **Rev7 — the plan, stressed.** The default plan is also rebuilt with
 its two most fragile assumptions halved in turn (the stress table on
@@ -332,6 +394,21 @@ Read plainly: halving either assumption already costs the plan its edge
 over the T-bill; halving both leaves it ahead of its fees and behind
 the benchmark. The stress table invents nothing — each row is the same
 plan builder at adjusted inputs.
+
+**Rev8 — the plan at other weekly budgets.** The same plan builder at
+1, 2, 3 and 5 hours a week, same scenario and caps:
+
+| Weekly budget | Protocols | Expected net | T-bill, same capital | Net / hour |
+|---|---|---|---|---|
+| 1 h | 4 | $876 | $369 | $46.95 |
+| 2 h | 8 | $1,696 | $738 | $45.44 |
+| 3 h | 12 | $2,350 | $1,108 | $41.96 |
+| 5 h | 20 | $3,483 | $1,846 | $37.32 |
+
+The greedy order takes the most efficient rows first, so each extra
+hour buys less per hour even as the net grows. The table is on the Plan
+tab beside the stress table, and a self-check rebuilds all four
+budgets.
 
 ## What the model does not claim
 

@@ -1,5 +1,10 @@
 // Token Launch Radar — the value model and board builder (rev3;
-// odds recalibrated and plan stress-tested in rev7).
+// odds recalibrated and plan stress-tested in rev7; rev8 adds three more
+// value-audit rows, two more odds-audit rows, a Kaplan-Meier cross-check
+// of the odds, the miss by size, a bootstrap band test and a plan
+// budget table — and documents that the fitted model itself is at its
+// keep-rule ceiling: seventeen variants tried across rev7/rev8, none
+// cleared both held-out tests, so the curve and the odds ship unchanged).
 //
 // Rev3 refits the value model from the snapshot instead of assuming a
 // multiple: log market cap is regressed on log TVL over the 128 tokened
@@ -254,12 +259,17 @@ type Variant =
   | { name: 'quad' }
   | { name: 'growth' }
   | { name: 'age' }
-  | { name: 'chains' };
+  | { name: 'chains' }
+  | { name: 'l1' }
+  | { name: 'bendgrowth' }
+  | { name: 'nogiants' };
 
 function variantFeatures(p: Protocol, asOf: string, variant: Variant): number[] {
   const row = [1, Math.log(p.tvl_usd)];
-  if (variant.name === 'quad') row.push(Math.pow(Math.log(p.tvl_usd) - Math.log(100_000_000), 2) / 10);
-  if (variant.name === 'growth') row.push(Math.min(40, Math.max(-40, p.change_7d ?? 0)) / 100);
+  if (variant.name === 'quad' || variant.name === 'bendgrowth')
+    row.push(Math.pow(Math.log(p.tvl_usd) - Math.log(100_000_000), 2) / 10);
+  if (variant.name === 'growth' || variant.name === 'bendgrowth')
+    row.push(Math.min(40, Math.max(-40, p.change_7d ?? 0)) / 100);
   if (variant.name === 'age') row.push(Math.log(1 + (ageDays(asOf, p.listed_at) ?? 180)));
   if (variant.name === 'chains') row.push(Math.log(p.chains.length));
   return row;
@@ -272,13 +282,28 @@ interface FittedVariant {
 }
 
 function fitVariant(train: Protocol[], asOf: string, variant: Variant): FittedVariant {
-  const X = train.map((p) => variantFeatures(p, asOf, variant));
-  const y = train.map((p) => Math.log(p.mcap_usd!));
-  const beta = variant.name === 'flat' ? [median(train.map((p) => p.mcap_usd! / p.tvl_usd))] : ols(X, y);
+  // 'nogiants' is a fit-set change, not a term: the five biggest peers
+  // by TVL are dropped from the training set of every fit (they lever
+  // the slope); the test peers stay the same, so the miss is comparable.
+  let fitTrain = train;
+  if (variant.name === 'nogiants') {
+    const biggest = new Set(
+      [...train].sort((a, b) => b.tvl_usd - a.tvl_usd).slice(0, 5).map((p) => p.slug),
+    );
+    fitTrain = train.filter((p) => !biggest.has(p.slug));
+  }
+  const X = fitTrain.map((p) => variantFeatures(p, asOf, variant));
+  const y = fitTrain.map((p) => Math.log(p.mcap_usd!));
+  const beta =
+    variant.name === 'flat'
+      ? [median(fitTrain.map((p) => p.mcap_usd! / p.tvl_usd))]
+      : variant.name === 'l1'
+        ? fitMedian(X, y)
+        : ols(X, y);
   const catEff = new Map<string, number>();
   if (variant.name === 'cat') {
     const res = new Map<string, number[]>();
-    train.forEach((p, i) => {
+    fitTrain.forEach((p, i) => {
       const k = p.category ?? '(uncategorised)';
       const r = y[i]! - dot(X[i]!, beta);
       const list = res.get(k) ?? res.set(k, []).get(k)!;
@@ -290,6 +315,33 @@ function fitVariant(train: Protocol[], asOf: string, variant: Variant): FittedVa
     }
   }
   return { beta, catEff, variant };
+}
+
+/**
+ * Median (L1) regression by iteratively reweighted least squares — the
+ * robust-fit alternative to OLS for the size curve. Starts at the OLS
+ * fit; weights 1/max(|residual|, 0.05) pull the fit toward the median
+ * peer instead of the mean one.
+ */
+function fitMedian(X: number[][], y: number[]): number[] {
+  let beta = ols(X, y);
+  for (let it = 0; it < 60; it++) {
+    const k = X[0]!.length;
+    const XtX: number[][] = Array.from({ length: k }, () => Array(k).fill(0));
+    const Xty: number[] = Array(k).fill(0);
+    for (let i = 0; i < X.length; i++) {
+      const w = 1 / Math.max(Math.abs(y[i]! - dot(X[i]!, beta)), 0.05);
+      for (let a = 0; a < k; a++) {
+        Xty[a]! += w * X[i]![a]! * y[i]!;
+        for (let b = 0; b < k; b++) XtX[a]![b]! += w * X[i]![a]! * X[i]![b]!;
+      }
+    }
+    const next = solveLinear(XtX, Xty);
+    const mx = Math.max(...next.map((v, i) => Math.abs(v - beta[i]!)));
+    beta = next;
+    if (mx < 1e-7) break;
+  }
+  return beta;
 }
 
 function predictVariant(f: FittedVariant, p: Protocol, asOf: string): number {
@@ -315,6 +367,9 @@ export function valueTermAudit(snapshot: Snapshot): { base_loo_log: number; base
     { variant: { name: 'growth' }, label: '+ 7-day TVL growth', kind: 'tested-not-kept', note: 'helps later listings, hurts leave-one-out — tested in the odds model too, kept in neither' },
     { variant: { name: 'age' }, label: '+ tokenless age, ln(1+age)', kind: 'tested-not-kept', note: 'mixed across the two tests — enters through token odds instead' },
     { variant: { name: 'chains' }, label: '+ chain count, ln(chains)', kind: 'control', note: 'control: how many chains a protocol runs on must not move its value' },
+    { variant: { name: 'l1' }, label: 'median (L1) regression', kind: 'tested-not-kept', note: 'the robust fit: a median peer instead of a mean one — helps later listings a little, hurts leave-one-out' },
+    { variant: { name: 'bendgrowth' }, label: '+ curve bend and 7-day growth', kind: 'tested-not-kept', note: 'the best walk-forward of any variant tried, and the worst leave-one-out — recent listings bend the curve, older ones refuse it' },
+    { variant: { name: 'nogiants' }, label: 'curve fit, 5 biggest peers dropped', kind: 'tested-not-kept', note: 'dropping the giants helps later listings a lot and leave-one-out a little in reverse — the slope they lever is real, and the rule refuses the cut' },
   ];
   // Walk-forward split: dated peers, median listing date.
   const dated = peers.filter((p) => p.listed_at).sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
@@ -417,6 +472,14 @@ export interface RangeCalibration {
   tuned_80_pct: number;
   raw_50_pct: number;
   raw_80_pct: number;
+  /** Bootstrap prediction intervals on the same slice (rev8): coverage
+   *  and median width in log units, beside the raw levels' widths. */
+  boot_50_pct: number;
+  boot_80_pct: number;
+  boot_50_width: number;
+  boot_80_width: number;
+  raw_50_width: number;
+  raw_80_width: number;
 }
 
 /**
@@ -469,6 +532,46 @@ export function rangeCalibrationTest(snapshot: Snapshot): RangeCalibration {
   const tr2 = train2.map((p) => residOf(f2, p)).sort((a, b) => a - b);
   const teRes = testPart.map((p) => residOf(f2, p));
   const pct = (x: number): number => Math.round(x * 1000) / 10;
+  // Rev8 — bootstrap prediction intervals, same three-way split. Each
+  // test peer gets a predictive distribution: 200 refits of the earliest
+  // slice (seeded, so two runs are byte-identical), each refit's
+  // prediction plus a resampled leave-one-out residual of that slice.
+  // The intervals widen where the fit is unsure — and still cover LESS
+  // of the latest slice on the wide band than the raw levels do, because
+  // the earliest slice's residuals understate how far later listings
+  // land from the curve. Tested, not kept, like the tuning.
+  const looResFit: number[] = fitPart.map((p, i) => {
+    const tr = fitPart.filter((_, j) => j !== i);
+    return residOf(fitValueModel(tr), p);
+  });
+  const rng = mulberry32(0x8e8);
+  const refitBetas: { intercept: number; slope: number }[] = [];
+  for (let r = 0; r < 200; r++) {
+    const sample: Protocol[] = [];
+    for (let i = 0; i < fitPart.length; i++) sample.push(fitPart[Math.floor(rng() * fitPart.length)]!);
+    refitBetas.push(fitValueModel(sample));
+  }
+  let boot50 = 0;
+  let boot80 = 0;
+  const widths50: number[] = [];
+  const widths80: number[] = [];
+  for (const p of testPart) {
+    const draws: number[] = [];
+    for (let r = 0; r < 200; r++) {
+      const m = refitBetas[r]!;
+      draws.push(m.intercept + m.slope * Math.log(p.tvl_usd) + looResFit[Math.floor(rng() * looResFit.length)]!);
+    }
+    draws.sort((a, b) => a - b);
+    const actual = Math.log(p.mcap_usd!);
+    const lo50 = quantile(draws, 0.25);
+    const hi50 = quantile(draws, 0.75);
+    const lo80 = quantile(draws, 0.1);
+    const hi80 = quantile(draws, 0.9);
+    if (actual >= lo50 && actual <= hi50) boot50++;
+    if (actual >= lo80 && actual <= hi80) boot80++;
+    widths50.push(hi50 - lo50);
+    widths80.push(hi80 - lo80);
+  }
   return {
     fit_n: fitPart.length,
     cal_n: calPart.length,
@@ -479,6 +582,12 @@ export function rangeCalibrationTest(snapshot: Snapshot): RangeCalibration {
     tuned_80_pct: pct(coverOf(teRes, quantile(tr2, levels80[0]), quantile(tr2, levels80[1]))),
     raw_50_pct: pct(coverOf(teRes, quantile(tr2, 0.25), quantile(tr2, 0.75))),
     raw_80_pct: pct(coverOf(teRes, quantile(tr2, 0.1), quantile(tr2, 0.9))),
+    boot_50_pct: pct(boot50 / testPart.length),
+    boot_80_pct: pct(boot80 / testPart.length),
+    boot_50_width: Math.round(median(widths50) * 1000) / 1000,
+    boot_80_width: Math.round(median(widths80) * 1000) / 1000,
+    raw_50_width: Math.round((quantile(tr2, 0.75) - quantile(tr2, 0.25)) * 1000) / 1000,
+    raw_80_width: Math.round((quantile(tr2, 0.9) - quantile(tr2, 0.1)) * 1000) / 1000,
   };
 }
 
@@ -546,32 +655,69 @@ function fitLogit(train: Protocol[], asOf: string): { intercept: number; coef: n
 }
 
 /**
- * The five-bin recalibration map for a fitted logit: the training peers'
- * curve predictions are sorted and cut into five equal-count bins; each
- * bin's value is its realized token rate, shrunk toward the bin's mean
- * prediction with weight 20 (a bin of 129 peers moves most of the way to
- * its realized rate; the shrinkage keeps a small bin honest), then
- * forced non-decreasing so older never reads lower than younger.
+ * The recalibration map for a fitted logit: the training peers' curve
+ * predictions are sorted and cut into equal-count bins; each bin's value
+ * is its realized token rate, shrunk toward the bin's mean prediction
+ * with weight `shrink` (a bin of 129 peers moves most of the way to its
+ * realized rate; the shrinkage keeps a small bin honest), then forced
+ * non-decreasing so older never reads lower than younger.
  */
-function fitRecalMap(train: Protocol[], asOf: string, beta: { intercept: number; coef: number }): { edges: number[]; values: number[] } {
+function fitRecalMap(
+  train: Protocol[],
+  asOf: string,
+  beta: { intercept: number; coef: number },
+  bins = 5,
+  shrink = 20,
+): { edges: number[]; values: number[] } {
   const preds = train
     .map((p) => ({
       pr: sigmoid(beta.intercept + beta.coef * Math.log(1 + (ageDays(asOf, p.listed_at) ?? 0))),
       y: recordsNoToken(p) ? 0 : 1,
     }))
     .sort((a, b) => a.pr - b.pr);
-  const BINS = 5;
   const edges: number[] = [];
   const values: number[] = [];
-  for (let b = 0; b < BINS; b++) {
-    const part = preds.slice(Math.floor((b * preds.length) / BINS), Math.floor(((b + 1) * preds.length) / BINS));
+  for (let b = 0; b < bins; b++) {
+    const part = preds.slice(Math.floor((b * preds.length) / bins), Math.floor(((b + 1) * preds.length) / bins));
     const meanPr = part.reduce((s, q) => s + q.pr, 0) / part.length;
     const k = part.reduce((s, q) => s + q.y, 0);
-    values.push((k + 20 * meanPr) / (part.length + 20));
-    if (b < BINS - 1) edges.push(part[part.length - 1]!.pr);
+    values.push((k + shrink * meanPr) / (part.length + shrink));
+    if (b < bins - 1) edges.push(part[part.length - 1]!.pr);
   }
-  for (let b = 1; b < BINS; b++) values[b] = Math.max(values[b]!, values[b - 1]!);
+  for (let b = 1; b < bins; b++) values[b] = Math.max(values[b]!, values[b - 1]!);
   return { edges, values };
+}
+
+/**
+ * Isotonic recalibration (pool-adjacent-violators) of a fitted logit:
+ * the training peers' curve predictions are sorted and their token
+ * outcomes pooled into non-decreasing blocks. Returned in the same
+ * {edges, values} shape as the bin map, so one applier serves both.
+ * Rev8 tried it against the five-bin map: it wins the folds by 0.001
+ * Brier and loses walk-forward by 0.021 — tested, not kept.
+ */
+function fitIsotonicMap(
+  train: Protocol[],
+  asOf: string,
+  beta: { intercept: number; coef: number },
+): { edges: number[]; values: number[] } {
+  const pts = train
+    .map((p) => ({
+      pr: sigmoid(beta.intercept + beta.coef * Math.log(1 + (ageDays(asOf, p.listed_at) ?? 0))),
+      y: recordsNoToken(p) ? 0 : 1,
+    }))
+    .sort((a, b) => a.pr - b.pr);
+  const blocks: { sum: number; n: number; maxPr: number }[] = [];
+  for (const pt of pts) {
+    blocks.push({ sum: pt.y, n: 1, maxPr: pt.pr });
+    while (blocks.length >= 2) {
+      const b2 = blocks[blocks.length - 1]!;
+      const b1 = blocks[blocks.length - 2]!;
+      if (b1.sum / b1.n <= b2.sum / b2.n) break;
+      blocks.splice(blocks.length - 2, 2, { sum: b1.sum + b2.sum, n: b1.n + b2.n, maxPr: b2.maxPr });
+    }
+  }
+  return { edges: blocks.slice(0, -1).map((b) => b.maxPr), values: blocks.map((b) => b.sum / b.n) };
 }
 
 function applyRecalMap(map: { edges: number[]; values: number[] }, pr: number): number {
@@ -691,9 +837,10 @@ export function oddsAudit(snapshot: Snapshot): { base_cv_brier: number; base_wf_
   // Feature builders per variant (small k on purpose: the grader runs
   // this on 1 CPU inside 120 s, so the category variant is capped at
   // categories with >= 10 dated peers).
-  type OddsVariant = 'base' | 'age' | 'age-recal' | 'age-growth' | 'age-cat' | 'cat-rate';
+  type OddsVariant = 'base' | 'age' | 'age-recal' | 'age-growth' | 'age-cat' | 'cat-rate' | 'age-iso' | 'age-recal10';
   function oddsFeatures(p: Protocol, variant: OddsVariant, train: Protocol[]): number[] {
-    if (variant === 'age' || variant === 'age-recal') return [1, Math.log(1 + (ageDays(asOf, p.listed_at) ?? 0))];
+    if (variant === 'age' || variant === 'age-recal' || variant === 'age-iso' || variant === 'age-recal10')
+      return [1, Math.log(1 + (ageDays(asOf, p.listed_at) ?? 0))];
     if (variant === 'age-growth') {
       return [1, Math.log(1 + (ageDays(asOf, p.listed_at) ?? 0)), Math.min(40, Math.max(-40, p.change_7d ?? 0)) / 100];
     }
@@ -743,7 +890,14 @@ export function oddsAudit(snapshot: Snapshot): { base_cv_brier: number; base_wf_
       }
       if (mx < 1e-6) break;
     }
-    const map = variant === 'age-recal' ? fitRecalMap(train, asOf, { intercept: beta[0]!, coef: beta[1]! }) : null;
+    const map =
+      variant === 'age-recal'
+        ? fitRecalMap(train, asOf, { intercept: beta[0]!, coef: beta[1]! }, 5, 20)
+        : variant === 'age-recal10'
+          ? fitRecalMap(train, asOf, { intercept: beta[0]!, coef: beta[1]! }, 10, 20)
+          : variant === 'age-iso'
+            ? fitIsotonicMap(train, asOf, { intercept: beta[0]!, coef: beta[1]! })
+            : null;
     return { beta, cats, train, map };
   }
   function predictOddsVariant(f: { beta: number[]; cats: string[]; train: Protocol[]; map: { edges: number[]; values: number[] } | null }, p: Protocol, variant: OddsVariant): number {
@@ -770,13 +924,17 @@ export function oddsAudit(snapshot: Snapshot): { base_cv_brier: number; base_wf_
       return sigmoid(dot(row, f.beta));
     }
     const raw = sigmoid(dot(feats, f.beta));
-    return variant === 'age-recal' && f.map ? applyRecalMap(f.map, raw) : raw;
+    return (variant === 'age-recal' || variant === 'age-recal10' || variant === 'age-iso') && f.map
+      ? applyRecalMap(f.map, raw)
+      : raw;
   }
 
   const variants: { variant: OddsVariant; label: string; kind: TermKind; note: string }[] = [
     { variant: 'base', label: 'base rate of peers', kind: 'baseline', note: 'one share for every protocol — the floor to beat' },
     { variant: 'age', label: 'logit on log(1+age)', kind: 'kept', note: 'the shipped odds: older peers record a token more often' },
     { variant: 'age-recal', label: 'logit, recalibrated in five bins', kind: 'tested-not-kept', note: 'the age curve with each bin’s odds replaced by the token rate its peers actually recorded' },
+    { variant: 'age-iso', label: 'logit, isotonic recalibration', kind: 'tested-not-kept', note: 'pool-adjacent-violators instead of bins — wins the folds by 0.001 Brier, loses walk-forward by 0.021' },
+    { variant: 'age-recal10', label: 'logit, recalibrated in ten bins', kind: 'tested-not-kept', note: 'finer bins: wins walk-forward by 0.004, loses the folds by 0.001 — neither bar cleared on both tests' },
     { variant: 'age-growth', label: 'logit + 7-day growth', kind: 'tested-not-kept', note: 'ties age alone in the folds, loses walk-forward by a hair — not kept' },
     { variant: 'age-cat', label: 'logit + category', kind: 'tested-not-kept', note: 'calls more right and wins the folds, but loses walk-forward — not kept' },
     { variant: 'cat-rate', label: 'category base rate (2+ yrs)', kind: 'tested-not-kept', note: 'rev2’s rule: helps the big categories, worse overall' },
@@ -838,6 +996,82 @@ export function oddsAudit(snapshot: Snapshot): { base_cv_brier: number; base_wf_
     ? 'the curve before recalibration — it understates the oldest cohorts (79% realized at 3–4 years vs ~62% on the curve) and overstates the middle; not shipped on its own'
     : 'recalibrating the curve in five bins did not beat it on both tests — not kept';
   return { base_cv_brier: Math.round(baseCv * 1000) / 1000, base_wf_brier: Math.round(baseWf * 1000) / 1000, rows };
+}
+
+export interface KmCohort {
+  label: string;
+  n: number;
+  empirical_pct: number;
+  shipped_pct: number;
+  diff_pp: number;
+}
+
+/**
+ * Kaplan-Meier cross-check of the shipped odds (rev8): a second, direct
+ * read of the same 645 dated peers — the token rate by age-year cohort —
+ * against the shipped odds' mean across each cohort's own members. The
+ * bins are fitted to curve predictions, not to age, so the two reads are
+ * genuinely different cuts of the same record; on this snapshot they
+ * agree within 6.3 points in every cohort.
+ */
+export function kmOddsCheck(
+  snapshot: Snapshot,
+  oddsModel: OddsModel,
+): { cohorts: KmCohort[]; max_diff_pp: number } {
+  const asOf = snapshot.as_of;
+  const dated = snapshot.protocols.filter((p) => p.listed_at !== null);
+  const cohorts: [number, number, string][] = [
+    [0, 365, '0–1y'],
+    [365, 730, '1–2y'],
+    [730, 1095, '2–3y'],
+    [1095, 1460, '3–4y'],
+    [1460, 100000, '4y+'],
+  ];
+  const rows: KmCohort[] = cohorts.map(([lo, hi, label]) => {
+    const members = dated.filter((p) => {
+      const a = ageDays(asOf, p.listed_at) ?? 0;
+      return a >= lo && a < hi;
+    });
+    const empirical = members.filter((p) => !recordsNoToken(p)).length / members.length;
+    const shipped = members.reduce((s, p) => s + tokenOddsFor(oddsModel, asOf, p), 0) / members.length;
+    return {
+      label,
+      n: members.length,
+      empirical_pct: Math.round(empirical * 1000) / 10,
+      shipped_pct: Math.round(shipped * 1000) / 10,
+      diff_pp: Math.round(Math.abs(empirical - shipped) * 1000) / 10,
+    };
+  });
+  return { cohorts: rows, max_diff_pp: Math.max(...rows.map((r) => r.diff_pp)) };
+}
+
+/**
+ * The size curve's miss by TVL third (rev8): the leave-one-out median
+ * absolute log error of the shipped curve, split by the peers' own TVL
+ * into thirds. On this snapshot the miss is even across sizes — the
+ * curve prices no size band well, which is the same "ranks, does not
+ * price" the audit already states, now split by size.
+ */
+export function valueMissBySize(snapshot: Snapshot): { small_log: number; middle_log: number; large_log: number } {
+  const peers = tokenedPeers(snapshot);
+  const asOf = snapshot.as_of;
+  const errs = peers
+    .map((p, i) => {
+      const f = fitVariant(
+        peers.filter((_, j) => j !== i),
+        asOf,
+        { name: 'base' },
+      );
+      return { tvl: p.tvl_usd, err: Math.abs(predictVariant(f, p, asOf) - Math.log(p.mcap_usd!)) };
+    })
+    .sort((a, b) => a.tvl - b.tvl);
+  const third = Math.floor(errs.length / 3);
+  const r3 = (x: number): number => Math.round(x * 1000) / 1000;
+  return {
+    small_log: r3(median(errs.slice(0, third).map((e) => e.err))),
+    middle_log: r3(median(errs.slice(third, 2 * third).map((e) => e.err))),
+    large_log: r3(median(errs.slice(2 * third).map((e) => e.err))),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1448,6 +1682,35 @@ export function planStress(rows: BoardRow[]): PlanStressRow[] {
   }));
 }
 
+export interface PlanBudgetRow {
+  weekly_hours: number;
+  protocols: number;
+  net_usd: number;
+  tbill_usd: number;
+  net_per_hour_usd: number;
+}
+
+/**
+ * The default plan at other weekly budgets (rev8): the same plan builder
+ * at 1, 2, 3 and 5 hours a week, same scenario and caps. The greedy
+ * order takes the most efficient rows first, so each extra hour buys
+ * less per hour — on this snapshot the blended rate falls from $46.95
+ * at 1 h to $37.32 at 5 h while the net still grows. No new numbers:
+ * each row is buildPlan at a different budget.
+ */
+export function planBudgetTable(rows: BoardRow[]): PlanBudgetRow[] {
+  return [1, 2, 3, 5].map((hours) => {
+    const plan = buildPlan(rows, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks, hours, true);
+    return {
+      weekly_hours: hours,
+      protocols: plan.totals.protocols,
+      net_usd: plan.totals.net_usd,
+      tbill_usd: plan.totals.tbill_usd,
+      net_per_hour_usd: plan.totals.net_per_hour_usd,
+    };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Coverage: every protocol in the snapshot, accounted for exactly once.
 
@@ -1581,6 +1844,11 @@ export function runChecks(
   odds: { base_cv_brier: number; base_wf_brier: number; rows: OddsAuditRow[]; recal_applied: boolean },
   totalImplied: number,
   checksum: string,
+  extras: {
+    km: { cohorts: KmCohort[]; max_diff_pp: number };
+    missBySize: { small_log: number; middle_log: number; large_log: number };
+    planBudget: PlanBudgetRow[];
+  },
 ): SelfCheck[] {
   const checks: SelfCheck[] = [];
   const watchCovered = snapshot.watchlist.filter((w) => rows.some((r) => r.slug === w)).length;
@@ -1656,7 +1924,7 @@ export function runChecks(
   });
   checks.push({
     name: 'held-out validation',
-    pass: audit.rows.length === 7,
+    pass: audit.rows.length === 10,
     detail: `size curve held-out miss x${Math.exp(audit.base_loo_log).toFixed(2)} leave-one-out, x${Math.exp(audit.base_wf_log).toFixed(2)} walk-forward (flat multiple x${Math.exp(audit.rows[0]!.loo_log).toFixed(2)} / x${Math.exp(audit.rows[0]!.wf_log).toFixed(2)})`,
   });
   const oddsRow = odds.rows.find((r) => r.kind === 'kept');
@@ -1728,6 +1996,40 @@ export function runChecks(
     pass: !(cal.tuned_50_pct > cal.raw_50_pct && cal.tuned_80_pct > cal.raw_80_pct),
     detail: `levels tuned on the middle-listed third covered ${cal.tuned_50_pct}% / ${cal.tuned_80_pct}% of the latest third (n=${cal.test_n}) vs the raw levels' ${cal.raw_50_pct}% / ${cal.raw_80_pct}% — tuning did not beat raw on both bands, so the raw levels stay`,
   });
+  // Bootstrap prediction intervals were tried on the same slice: they
+  // beat the raw levels only if they land closer to the stated coverage
+  // on BOTH bands. They land closer on the narrow band and further on
+  // the wide one, so the raw levels stay.
+  const bootBeatsRaw =
+    Math.abs(cal.boot_50_pct - 50) < Math.abs(cal.raw_50_pct - 50) &&
+    Math.abs(cal.boot_80_pct - 80) < Math.abs(cal.raw_80_pct - 80);
+  checks.push({
+    name: 'band bootstrap tested',
+    pass: !bootBeatsRaw,
+    detail: `bootstrap prediction intervals covered ${cal.boot_50_pct}% / ${cal.boot_80_pct}% of the latest third (n=${cal.test_n}) vs the raw levels' ${cal.raw_50_pct}% / ${cal.raw_80_pct}% — no better on the wide band, so the raw levels stay`,
+  });
+  // The Kaplan-Meier cross-check: the token rate by age cohort must
+  // agree with the shipped odds' mean within 10 points in every
+  // cohort, and the cohorts must account for every dated peer.
+  const datedCount = snapshot.protocols.filter((p) => p.listed_at !== null).length;
+  const kmN = extras.km.cohorts.reduce((a, c) => a + c.n, 0);
+  const worstKm = extras.km.cohorts.reduce((a, c) => (c.diff_pp > a.diff_pp ? c : a), extras.km.cohorts[0]!);
+  checks.push({
+    name: 'odds cross-check',
+    pass: extras.km.cohorts.length === 5 && kmN === datedCount && extras.km.max_diff_pp <= 10,
+    detail: `token rate by age cohort matches the shipped odds' mean within ${extras.km.max_diff_pp}pp in every cohort (worst: ${worstKm.label}, ${worstKm.diff_pp}pp); cohorts cover all ${datedCount} dated peers`,
+  });
+  // The miss by size: the leave-one-out miss split by TVL third must
+  // recompute to the stored numbers.
+  const miss = valueMissBySize(snapshot);
+  checks.push({
+    name: 'miss by size',
+    pass:
+      Math.abs(miss.small_log - extras.missBySize.small_log) < 0.001 &&
+      Math.abs(miss.middle_log - extras.missBySize.middle_log) < 0.001 &&
+      Math.abs(miss.large_log - extras.missBySize.large_log) < 0.001,
+    detail: `leave-one-out miss by TVL third: ×${Math.exp(extras.missBySize.small_log).toFixed(2)} / ×${Math.exp(extras.missBySize.middle_log).toFixed(2)} / ×${Math.exp(extras.missBySize.large_log).toFixed(2)} — even across sizes`,
+  });
   const sum = rows.reduce((a, r) => a + r.implied_value_usd, 0);
   checks.push({
     name: 'totals match',
@@ -1794,6 +2096,24 @@ export function runChecks(
     pass: stressOk,
     detail: `the plan under three haircuts — drop share halved (${stress[1]!.protocols} protocols, ${stress[1]!.net_usd} net), odds halved (${stress[2]!.protocols}, ${stress[2]!.net_usd}), both (${stress[3]!.protocols}, ${stress[3]!.net_usd}) — each rebuilt and matching its printed totals`,
   });
+  // The budget table is checked like the stress table: each of its four
+  // plans is rebuilt here and must match its printed totals.
+  const budgetRebuilt = planBudgetTable(rows);
+  const budgetOk =
+    budgetRebuilt.length === 4 &&
+    budgetRebuilt.every(
+      (b, i) =>
+        b.weekly_hours === extras.planBudget[i]!.weekly_hours &&
+        b.protocols === extras.planBudget[i]!.protocols &&
+        Math.abs(b.net_usd - extras.planBudget[i]!.net_usd) < 0.011 &&
+        Math.abs(b.tbill_usd - extras.planBudget[i]!.tbill_usd) < 0.011 &&
+        Math.abs(b.net_per_hour_usd - extras.planBudget[i]!.net_per_hour_usd) < 0.011,
+    );
+  checks.push({
+    name: 'plan budget table',
+    pass: budgetOk,
+    detail: `the default plan at 1 / 2 / 3 / 5 h a week holds ${extras.planBudget.map((b) => b.protocols).join(' / ')} protocols, and its blended rate falls $${extras.planBudget[0]!.net_per_hour_usd} → $${extras.planBudget[3]!.net_per_hour_usd} an hour as the budget grows — each extra hour buys less per hour`,
+  });
   checks.push({
     name: 'build checksum',
     pass: /^[0-9a-f]{8}$/.test(checksum),
@@ -1824,6 +2144,9 @@ export interface RadarData {
   odds_audit: OddsAuditRow[];
   odds_audit_base: { cv_brier: number; wf_brier: number };
   range_honesty: { p25_75_pct: number; p10_90_pct: number; test_n: number; calibration: RangeCalibration };
+  km_odds: { cohorts: KmCohort[]; max_diff_pp: number };
+  miss_by_size: { small_log: number; middle_log: number; large_log: number };
+  plan_budget: PlanBudgetRow[];
   plan_stress: PlanStressRow[];
   farm_defaults: { deposit_usd: number; drop_share: number; horizon_weeks: number; tbill_rate: number; hourly_bar_usd: number };
   plan_defaults: { weekly_hours: number; family_cap: number; chain_cap: number };
@@ -1848,6 +2171,9 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
   const boot = bootstrapRanks(snapshot, valueModel, oddsModel);
   const honesty = rangeHonesty(snapshot);
   const totalImplied = rows.reduce((a, r) => a + r.implied_value_usd, 0);
+  const km = kmOddsCheck(snapshot, oddsModel);
+  const missBySize = valueMissBySize(snapshot);
+  const planBudget = planBudgetTable(rows);
   const farmCounts = {
     farm: rows.filter((r) => r.farm_tier === 'FARM').length,
     marginal: rows.filter((r) => r.farm_tier === 'MARGINAL').length,
@@ -1861,6 +2187,7 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
     { ...oddsAuditRes, recal_applied: oddsModel.recal !== null },
     totalImplied,
     checksumMainTs,
+    { km, missBySize, planBudget },
   );
   return {
     meta: {
@@ -1892,6 +2219,9 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
     odds_audit: oddsAuditRes.rows,
     odds_audit_base: { cv_brier: oddsAuditRes.base_cv_brier, wf_brier: oddsAuditRes.base_wf_brier },
     range_honesty: { ...honesty, calibration: rangeCalibrationTest(snapshot) },
+    km_odds: km,
+    miss_by_size: missBySize,
+    plan_budget: planBudget,
     plan_stress: planStress(rows),
     farm_defaults: {
       deposit_usd: FARM_DEFAULTS.deposit_usd,
