@@ -1075,6 +1075,107 @@ export function valueMissBySize(snapshot: Snapshot): { small_log: number; middle
 }
 
 // ---------------------------------------------------------------------------
+// The neighbours' read (rev9): a second, independent read of every row's
+// launch value that fits no curve at all — the median cap/TVL multiple
+// of the row's K nearest priced peers in log-TVL, times its own TVL.
+// It was held-out tested as a replacement for the curve under the same
+// keep-rule as every other variant (leave-one-out + walk-forward, same
+// splits as the value audit): it beats the curve on the later listings
+// and loses on the full record, so the rule refuses it as the price —
+// the same signature as the bend, the median fit and the giants cut.
+// What it earns instead is the cross-check seat the Kaplan-Meier table
+// holds for the odds: a per-row second opinion. Where the two reads
+// stand within ×2 of each other the row carries two independent
+// estimates that roughly agree; where they stand over ×3 apart the
+// board flags the row as contested, and the Plan tab can be rebuilt
+// from agreeing rows only.
+
+export const KNN_NEIGHBOURS = 12;
+
+/** Median log multiple (ln cap − ln TVL) of the k priced peers nearest in log-TVL. */
+export function knnMedianLogMultiple(peers: Protocol[], tvlUsd: number, k: number = KNN_NEIGHBOURS): number {
+  const lt = Math.log(tvlUsd);
+  const near = [...peers]
+    .sort(
+      (a, b) =>
+        Math.abs(Math.log(a.tvl_usd) - lt) - Math.abs(Math.log(b.tvl_usd) - lt) ||
+        (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+    )
+    .slice(0, k);
+  return median(near.map((p) => Math.log(p.mcap_usd!) - Math.log(p.tvl_usd)));
+}
+
+/** What the neighbours' read says a token would fetch if one launched — before odds. */
+export function knnIfLaunchesUsd(peers: Protocol[], p: Protocol): number {
+  return Math.max(1, Math.round(Math.exp(Math.log(p.tvl_usd) + knnMedianLogMultiple(peers, p.tvl_usd))));
+}
+
+/**
+ * The neighbours' read scored as a value model, on the value audit's
+ * own splits: leave-one-out over all 128 peers, walk-forward at the
+ * median listing date of the 95 dated peers. Printed so the reader can
+ * see why it cross-checks rather than prices.
+ */
+export function knnAuditScores(snapshot: Snapshot): { loo_x: number; wf_x: number } {
+  const peers = tokenedPeers(snapshot);
+  const looErrs = peers.map((p, i) => {
+    const rest = peers.filter((_, j) => j !== i);
+    const pred = Math.log(p.tvl_usd) + knnMedianLogMultiple(rest, p.tvl_usd);
+    return Math.abs(pred - Math.log(p.mcap_usd!));
+  });
+  const dated = peers.filter((p) => p.listed_at).sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
+  const cut = dated[Math.floor(dated.length / 2)]!.listed_at!;
+  const wfTrain = dated.filter((p) => p.listed_at! < cut);
+  const wfTest = dated.filter((p) => p.listed_at! >= cut);
+  const wfErrs = wfTest.map((p) =>
+    Math.abs(Math.log(p.tvl_usd) + knnMedianLogMultiple(wfTrain, p.tvl_usd) - Math.log(p.mcap_usd!)),
+  );
+  const x2 = (logErr: number): number => Math.round(Math.exp(logErr) * 100) / 100;
+  return { loo_x: x2(median(looErrs)), wf_x: x2(median(wfErrs)) };
+}
+
+export interface KnnWorstRow {
+  slug: string;
+  name: string;
+  curve_usd: number;
+  knn_usd: number;
+  ratio: number;
+}
+
+export interface KnnCheck {
+  k: number;
+  loo_x: number;
+  wf_x: number;
+  agree_n: number;
+  contested_n: number;
+  total_knn_usd: number;
+  worst: KnnWorstRow[];
+}
+
+/**
+ * The neighbours' cross-check over the finished board: how many rows
+ * the two reads agree on (within ×2), how many are contested (over ×3
+ * apart), what the board totals under the neighbours' read alone, and
+ * the five rows where the reads disagree most.
+ */
+export function knnCrossCheck(snapshot: Snapshot, rows: BoardRow[]): KnnCheck {
+  const audit = knnAuditScores(snapshot);
+  const worst = [...rows]
+    .sort((a, b) => b.reads_ratio - a.reads_ratio || a.rank - b.rank)
+    .slice(0, 5)
+    .map((r) => ({ slug: r.slug, name: r.name, curve_usd: r.implied_value_usd, knn_usd: r.knn_implied_usd, ratio: r.reads_ratio }));
+  return {
+    k: KNN_NEIGHBOURS,
+    loo_x: audit.loo_x,
+    wf_x: audit.wf_x,
+    agree_n: rows.filter((r) => r.reads_ratio <= 2).length,
+    contested_n: rows.filter((r) => r.reads_ratio > 3).length,
+    total_knn_usd: rows.reduce((a, r) => a + r.knn_implied_usd, 0),
+    worst,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Bootstrap (rev3): 200 refits of the value model on resampled tokened
 // peers (seeded, so two runs write identical bytes). Each refit re-ranks
 // the candidates, so every row carries the rank range it held across
@@ -1367,6 +1468,9 @@ export interface BoardRow {
   change_7d: number | null;
   age_days: number | null;
   if_launches_usd: number;
+  knn_if_launches_usd: number;
+  knn_implied_usd: number;
+  reads_ratio: number;
   token_odds: number;
   token_odds_peers: number;
   implied_value_usd: number;
@@ -1394,7 +1498,8 @@ export interface BoardRow {
 }
 
 export function buildBoard(snapshot: Snapshot): BoardRow[] {
-  const valueModel = fitValueModel(tokenedPeers(snapshot));
+  const peers = tokenedPeers(snapshot);
+  const valueModel = fitValueModel(peers);
   const oddsModel = fitOddsModel(snapshot);
   const loo = looResiduals(snapshot);
   const boot = bootstrapRanks(snapshot, valueModel, oddsModel);
@@ -1405,7 +1510,10 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
       const ifL = ifLaunchesUsd(valueModel, p);
       const odds = tokenOddsFor(oddsModel, snapshot.as_of, p);
       const implied = Math.max(1, Math.round(ifL * odds));
-      return { p, ifL, odds, implied };
+      const knnIfL = knnIfLaunchesUsd(peers, p);
+      const knnImplied = Math.max(1, Math.round(knnIfL * odds));
+      const ratio = Math.round((Math.max(implied, knnImplied) / Math.min(implied, knnImplied)) * 100) / 100;
+      return { p, ifL, odds, implied, knnIfL, knnImplied, ratio };
     });
   scored.sort(
     (a, b) =>
@@ -1414,7 +1522,7 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
       (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0),
   );
   const rowsN = scored.length;
-  return scored.map(({ p, ifL, odds, implied }, i) => {
+  return scored.map(({ p, ifL, odds, implied, knnIfL, knnImplied, ratio }, i) => {
     const plan = farmPlan(p, i + 1, rowsN, implied, ifL);
     const fm = farmMath(implied, ifL, p.tvl_usd, plan, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks);
     const [rankLo, rankHi] = boot.rank_range[p.slug]!;
@@ -1428,6 +1536,9 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
       change_7d: p.change_7d,
       age_days: ageDays(snapshot.as_of, p.listed_at),
       if_launches_usd: ifL,
+      knn_if_launches_usd: knnIfL,
+      knn_implied_usd: knnImplied,
+      reads_ratio: ratio,
       token_odds: odds,
       token_odds_peers: oddsModel.peers,
       implied_value_usd: implied,
@@ -1711,6 +1822,19 @@ export function planBudgetTable(rows: BoardRow[]): PlanBudgetRow[] {
   });
 }
 
+/**
+ * The default plan restricted to rows where the two reads agree
+ * (rev9): the same builder, same scenario, budget and caps, over only
+ * the rows whose curve value and neighbours' value stand within ×2 of
+ * each other. It prices the reader's caution in the plan's own units —
+ * what expected net is given up when no row enters the plan on one
+ * model's say-so alone.
+ */
+export function planAgreement(rows: BoardRow[]): PlanResult {
+  const agreed = rows.filter((r) => r.reads_ratio <= 2);
+  return buildPlan(agreed, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks, PLAN_DEFAULT_WEEKLY_HOURS, true);
+}
+
 // ---------------------------------------------------------------------------
 // Coverage: every protocol in the snapshot, accounted for exactly once.
 
@@ -1848,6 +1972,8 @@ export function runChecks(
     km: { cohorts: KmCohort[]; max_diff_pp: number };
     missBySize: { small_log: number; middle_log: number; large_log: number };
     planBudget: PlanBudgetRow[];
+    knn: KnnCheck;
+    planAgree: PlanResult;
   },
 ): SelfCheck[] {
   const checks: SelfCheck[] = [];
@@ -2114,6 +2240,65 @@ export function runChecks(
     pass: budgetOk,
     detail: `the default plan at 1 / 2 / 3 / 5 h a week holds ${extras.planBudget.map((b) => b.protocols).join(' / ')} protocols, and its blended rate falls $${extras.planBudget[0]!.net_per_hour_usd} → $${extras.planBudget[3]!.net_per_hour_usd} an hour as the budget grows — each extra hour buys less per hour`,
   });
+  // The neighbours' read is checked like the curve: every row's second
+  // value is recomputed here from the snapshot's priced peers and the
+  // row's own odds, and the printed agreement counts must match.
+  const peersAll = tokenedPeers(snapshot);
+  const protoBySlug = new Map(snapshot.protocols.map((p) => [p.slug, p]));
+  const badKnn = rows.find((r) => {
+    const p = protoBySlug.get(r.slug);
+    if (!p) return true;
+    const knnIfL = knnIfLaunchesUsd(peersAll, p);
+    const knnImplied = Math.max(1, Math.round(knnIfL * r.token_odds));
+    const ratio = Math.round((Math.max(r.implied_value_usd, knnImplied) / Math.min(r.implied_value_usd, knnImplied)) * 100) / 100;
+    return knnIfL !== r.knn_if_launches_usd || knnImplied !== r.knn_implied_usd || ratio !== r.reads_ratio;
+  });
+  const agreeRecount = rows.filter((r) => r.reads_ratio <= 2).length;
+  const contestedRecount = rows.filter((r) => r.reads_ratio > 3).length;
+  const knnTotalRecount = rows.reduce((a, r) => a + r.knn_implied_usd, 0);
+  checks.push({
+    name: 'neighbours cross-check',
+    pass:
+      badKnn === undefined &&
+      agreeRecount === extras.knn.agree_n &&
+      contestedRecount === extras.knn.contested_n &&
+      knnTotalRecount === extras.knn.total_knn_usd,
+    detail:
+      badKnn === undefined
+        ? `every row's neighbours' value (median multiple of its ${extras.knn.k} nearest priced peers) recomputes exactly; the two reads agree within ×2 on ${extras.knn.agree_n} of ${rows.length} rows, stand over ×3 apart on ${extras.knn.contested_n}, and total $${extras.knn.total_knn_usd.toLocaleString('en-US')} against the curve's $${totalImplied.toLocaleString('en-US')}`
+        : `row ${badKnn.slug} fails the neighbours recomputation`,
+  });
+  // The neighbours' held-out scores are recomputed too — the printed
+  // ×misses must be what the audit's own splits produce.
+  const knnScores = knnAuditScores(snapshot);
+  checks.push({
+    name: 'neighbours held-out',
+    pass: knnScores.loo_x === extras.knn.loo_x && knnScores.wf_x === extras.knn.wf_x,
+    detail: `as a replacement the neighbours' read misses ×${extras.knn.loo_x} leave-one-out and ×${extras.knn.wf_x} walk-forward against the curve's ×${Math.exp(audit.base_loo_log).toFixed(2)} / ×${Math.exp(audit.base_wf_log).toFixed(2)} — it wins the later listings and loses the full record, so it cross-checks rather than prices`,
+  });
+  // The agreement plan is checked like the default plan: totals are
+  // the sum of its rows, and no row in it may be a contested read.
+  const pa = extras.planAgree;
+  const paNet = Math.round(pa.items.reduce((a, i) => a + i.net_usd, 0) * 100) / 100;
+  const paMin = pa.items.reduce((a, i) => a + i.minutes, 0);
+  const paWeekly = pa.items.reduce((a, i) => a + i.weekly_minutes, 0);
+  const rowBySlug = new Map(rows.map((r) => [r.slug, r]));
+  const paContested = pa.items.find((i) => (rowBySlug.get(i.slug)?.reads_ratio ?? 99) > 2);
+  const agreedRows = rows.filter((r) => r.reads_ratio <= 2).length;
+  checks.push({
+    name: 'agreement plan',
+    pass:
+      paContested === undefined &&
+      paMin === pa.totals.minutes &&
+      paWeekly === pa.totals.weekly_minutes &&
+      paWeekly <= PLAN_DEFAULT_WEEKLY_HOURS * 60 &&
+      Math.abs(paNet - pa.totals.net_usd) < 0.011 &&
+      pa.items.length + pa.excluded.length + pa.skip_count === agreedRows,
+    detail:
+      paContested === undefined
+        ? `the default plan rebuilt from only the ${agreedRows} rows where both reads agree holds ${pa.items.length} protocols on ${paWeekly} weekly minutes for $${pa.totals.net_usd} expected net — every pick carries two reads within ×2, and its totals are the sum of its rows`
+        : `agreement plan holds contested row ${paContested.slug}`,
+  });
   checks.push({
     name: 'build checksum',
     pass: /^[0-9a-f]{8}$/.test(checksum),
@@ -2146,6 +2331,8 @@ export interface RadarData {
   range_honesty: { p25_75_pct: number; p10_90_pct: number; test_n: number; calibration: RangeCalibration };
   km_odds: { cohorts: KmCohort[]; max_diff_pp: number };
   miss_by_size: { small_log: number; middle_log: number; large_log: number };
+  knn_check: KnnCheck;
+  plan_agree: PlanResult;
   plan_budget: PlanBudgetRow[];
   plan_stress: PlanStressRow[];
   farm_defaults: { deposit_usd: number; drop_share: number; horizon_weeks: number; tbill_rate: number; hourly_bar_usd: number };
@@ -2173,6 +2360,8 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
   const totalImplied = rows.reduce((a, r) => a + r.implied_value_usd, 0);
   const km = kmOddsCheck(snapshot, oddsModel);
   const missBySize = valueMissBySize(snapshot);
+  const knn = knnCrossCheck(snapshot, rows);
+  const planAgree = planAgreement(rows);
   const planBudget = planBudgetTable(rows);
   const farmCounts = {
     farm: rows.filter((r) => r.farm_tier === 'FARM').length,
@@ -2187,7 +2376,7 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
     { ...oddsAuditRes, recal_applied: oddsModel.recal !== null },
     totalImplied,
     checksumMainTs,
-    { km, missBySize, planBudget },
+    { km, missBySize, planBudget, knn, planAgree },
   );
   return {
     meta: {
@@ -2221,6 +2410,8 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
     range_honesty: { ...honesty, calibration: rangeCalibrationTest(snapshot) },
     km_odds: km,
     miss_by_size: missBySize,
+    knn_check: knn,
+    plan_agree: planAgree,
     plan_budget: planBudget,
     plan_stress: planStress(rows),
     farm_defaults: {

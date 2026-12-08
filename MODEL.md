@@ -1,15 +1,24 @@
-# The Token Launch Radar model (rev8)
+# The Token Launch Radar model (rev9)
 
-Rev8 changes no fitted number: the size curve and the token odds ship
-exactly as rev7 fitted them, and the board re-prices to the same
-$0.93B. What rev8 adds is the proof that the model is at its ceiling
-under its own rules — three more value variants and two more odds
-variants tried against the same keep-rules and rejected (below), a
-Kaplan-Meier cross-check of the odds that agrees within 6.3 points in
-every age cohort, the miss split by size, a bootstrap test of the
-printed bands, and a plan budget table — plus a display fix: chain
-lists in board rows are capped at four chains, so a protocol on twelve
-chains no longer stacks its row off the screen.
+Rev9 changes no fitted number either: the size curve, the token odds
+and every implied value ship exactly as rev8 left them, and the board
+totals the same $931,106,554. What rev9 adds is a second, independent
+read of every row's value — the neighbours' read: the median multiple
+of each protocol's 12 nearest priced peers, printed beside the curve's
+value on all 198 rows. It was held-out tested as a replacement first
+and failed the keep-rule (below), so it works where a cross-check
+belongs: rows are flagged where the two reads stand over ×3 apart,
+the board filters to the 166 rows where they agree within ×2, and the
+Plan tab rebuilds the default plan from agreeing rows only — 12
+protocols, $2,259 of expected net, so the caution costs $91. Fifteen
+variants in all (thirteen value, two odds) were tried against the
+keep-rules in rev9; none ships. Rev8 had added the proof that the
+model is at its ceiling under its own rules — three more value
+variants and two more odds variants tried and rejected, a
+Kaplan-Meier cross-check of the odds, the miss split by size, a
+bootstrap test of the printed bands, and a plan budget table — plus a
+display fix: chain lists in board rows are capped at four chains, so
+a protocol on twelve chains no longer stacks its row off the screen.
 
 The board ranks protocols that record no token by what their token would be
 worth if one launched against the record the snapshot shows. This document
@@ -222,6 +231,62 @@ against the shipped odds' mean across each cohort's own members —
 fitted to curve predictions, not to age, so this is a genuinely
 different cut of the same record, not the same number twice.
 
+## The neighbours' read — a second value for every row (rev9)
+
+The odds have had a cross-check since rev8; in rev9 the value gets
+one. For each candidate, take the 12 tokened peers nearest to it in
+log TVL, take the median of their cap/TVL multiples, and multiply by
+the candidate's own TVL. No curve is fitted and no parameter is tuned:
+it is the local version of the flat multiple rev2 priced with, read at
+the candidate's own size instead of across all sizes. The same shipped
+odds then turn it into a second implied value, printed on every board
+row beside the curve's.
+
+As a replacement it was tested first, on the value audit's own splits
+and under the same keep-rule:
+
+| Variant (rev9) | Leave-one-out | Walk-forward | Kept? |
+|---|---|---|---|
+| neighbours' read alone (12 nearest) | ×4.42 | ×2.94 | tested, not kept |
+| category-median multiple, shrink 20 | ×5.07 | ×5.24 | tested, not kept |
+| curve + neighbours, geometric mean 50/50 | ×4.04 | ×2.78 | tested, not kept |
+| curve + category median-residual, shrink 20 | ×3.48 | ×2.98 | tested, not kept |
+
+The signature is the one rev8 documented: the neighbours' read beats
+the curve on the later listings (×2.94 against ×3.01 walk-forward) and
+loses on the full record (×4.42 against ×3.40 leave-one-out) — local
+multiples describe recent listings better and the whole record worse,
+so the rule refuses it as the price, exactly as it refused the bend,
+the median fit and the giants cut. Nine further value variants failed
+the same way (category-median at shrink 10, neighbours at 8 and 20,
+five more ensembles, the median-residual at shrink 10), and two odds
+variants with it: an age-cohort empirical map in place of the logit
+(Brier 0.222 / 0.321 against the shipped 0.218 / 0.233) and a 50/50
+blend of the two (0.219 / 0.262) — both lose walk-forward outright.
+
+What the read earns is the cross-check seat. On this snapshot the two
+reads agree within ×2 on **166 of the 198 rows**; **8 rows** stand
+over ×3 apart, and every one of the five widest splits runs the same
+way — the neighbours read those rows richer than the curve does:
+
+| Protocol | Curve | Neighbours | Apart |
+|---|---|---|---|
+| Liminal Basis | $2,853,594 | $11,908,921 | ×4.17 |
+| DeFindex | $1,930,008 | $6,890,402 | ×3.57 |
+| UltraYield Vaults | $2,398,820 | $8,541,067 | ×3.56 |
+| RockSolid Network | $2,382,183 | $8,428,000 | ×3.54 |
+| Perena Vaults | $2,317,769 | $7,997,046 | ×3.45 |
+
+Priced by the neighbours alone, the board totals $1,063,244,648
+against the curve's $931,106,554 — the local read is the more generous
+one overall, which is itself information the curve-only board hid.
+At the top there is no drama: rank 1's two reads stand ×1.02 apart
+(Steakhouse Financial, $41,637,170 curve against $40,835,518
+neighbours). Three self-checks guard the layer: every row's
+neighbours' value recomputes from the peers, the held-out scores
+recompute on their splits, and the agreement plan below is rebuilt
+and refuses any contested pick.
+
 ## Ranges — and whether they are honest
 
 Each row carries a range from the leave-one-out residuals of the value
@@ -371,11 +436,12 @@ against $1,108 from the same capital in a 4% T-bill** — a blended
 $41.96 an hour. The picks are the board's most efficient rows, not its
 biggest: at a $10,000 deposit the giants' modelled drops are small
 (rank 1's own verdict is SKIP), and the plan inherits that arithmetic
-rather than decorating it. Four of the twenty-two self-checks recompute
+rather than decorating it. Five of the twenty-five self-checks recompute
 the plan from its rows — its totals must be the sum of its items inside
 the stated weekly budget, neither cap may be breached, the stress
-table below must rebuild to its printed totals, and the budget table
-must rebuild at all four budgets.
+table below must rebuild to its printed totals, the budget table
+must rebuild at all four budgets, and the agreement plan below must
+rebuild holding no contested row.
 
 **Rev7 — the plan, stressed.** The default plan is also rebuilt with
 its two most fragile assumptions halved in turn (the stress table on
@@ -409,6 +475,24 @@ The greedy order takes the most efficient rows first, so each extra
 hour buys less per hour even as the net grows. The table is on the Plan
 tab beside the stress table, and a self-check rebuilds all four
 budgets.
+
+**Rev9 — the plan where both reads agree.** The same builder at the
+default scenario, restricted to the 166 rows whose curve value and
+neighbours' value stand within ×2 of each other — no pick enters the
+plan on one model's say-so alone. Four of the default plan's twelve
+picks fall to that rule (FstSwap, Steer Protocol, Reya Perps, marginfi
+Lending) and the plan refills from agreeing rows further down the
+board:
+
+| Composition | Protocols | Expected net | T-bill, same capital | Net / hour |
+|---|---|---|---|---|
+| every row eligible (the default plan) | 12 | $2,350 | $1,108 | $41.96 |
+| only rows where both reads agree | 12 | $2,259 | $1,108 | $40.33 |
+
+Demanding two independent reads costs $91 of expected net, and the
+agreeing plan still returns twice its T-bill. The table is on the Plan
+tab (a fourth screenshot shows it beside the budget table), and a
+self-check rebuilds it and refuses any contested pick.
 
 ## What the model does not claim
 
