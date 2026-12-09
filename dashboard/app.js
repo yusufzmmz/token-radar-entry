@@ -185,9 +185,7 @@
   }
   var RE = recompute();
 
-  // The shipped odds row of the audit — the one the keep-rule marked
-  // 'kept' — and the raw age curve beside it. Every odds claim on the
-  // page cites these, never a hardcoded copy.
+  // The shipped odds row of the audit and the raw age curve beside it.
   var SO = DATA.odds_audit.filter(function (t) { return t.kind === 'kept'; })[0] || DATA.odds_audit[1];
   var PO = DATA.odds_audit.filter(function (t) { return t.term === 'logit on log(1+age)'; })[0] || DATA.odds_audit[1];
   // A raw curve value passed through the shipped recalibration map.
@@ -197,20 +195,13 @@
     return OM.recal.values[OM.recal.values.length - 1];
   }
 
-  // Chain lists: a protocol can run on a dozen chains, and printing all
-  // of them stacks the row tall and pushes the table off the screen
-  // (rev7's filtered view showed exactly that under Steer Protocol).
-  // Four chains plus a count carries the same information in one line;
-  // the CSV/JSON export still carries every chain.
+  // Chain lists: four chains plus a count (the export carries every chain).
   function chainList(chains) {
     if (chains.length <= 4) return chains.join(' · ');
     return chains.slice(0, 4).join(' · ') + ' · +' + (chains.length - 4) + ' more';
   }
 
-  // The integrity strip: every claim on it is a number this program
-  // computed from the snapshot and printed again on the Model tab — 758/758
-  // accounted, 40/40 watchlist, N/N self-checks, and now the browser
-  // recomputation, the total and the build checksum. It rides on every view.
+  // The integrity strip: computed counts, the browser recomputation, the total.
   function stripHtml() {
     var c = DATA.coverage;
     return '<section class="strip" role="status">' +
@@ -244,11 +235,7 @@
     return k === 'kept' ? 'k-kept' : k === 'baseline' ? 'k-base' : k === 'control' ? 'k-control' : 'k-no';
   }
 
-  // Out-of-sample evidence: the three audit tables. A term is kept only
-  // when it lowers the held-out miss on BOTH tests; the losers stay on
-  // the table with their misses, so the reader sees what was tried.
-  // The board shows the compact form (short labels, no footnotes — the
-  // full reading lives on the Model tab); the Model tab shows it whole.
+  // Out-of-sample evidence: the audit tables, compact on the board, whole on the Model tab.
   function evidenceHtml(compact) {
     function shortTerm(t) {
       if (!compact) return t;
@@ -284,7 +271,7 @@
     var kmLine = 'A second read of the same odds agrees (Kaplan-Meier cross-check): the token rate by age-year cohort matches the shipped odds’ mean within ' + km.max_diff_pp.toFixed(1) + ' points in every cohort.';
     var kn = DATA.knn_check;
     var knnShort = 'A second read of value — each row’s ' + kn.k + ' nearest priced peers, no curve fitted — agrees with the curve within ×2 on ' + kn.agree_n + ' of ' + DATA.rows.length + ' rows; ' + kn.contested_n + ' rows stand over ×3 apart and are flagged on the board.';
-    var knnLine = knnShort + ' Held out, that read misses ×' + kn.loo_x.toFixed(2) + ' leave-one-out / ×' + kn.wf_x.toFixed(2) + ' walk-forward: it beats the curve on the later listings and loses on the full record, so it cross-checks the curve row by row instead of replacing it. Priced by the neighbours alone the board totals ' + usd(kn.total_knn_usd) + ' against ' + usd(meta.total_implied_usd) + ' shipped, and the five widest splits all run the same way — the neighbours read those rows richer than the curve does (widest: ' + esc(kn.worst[0].name) + ', neighbours ' + usd(kn.worst[0].knn_usd) + ' against curve ' + usd(kn.worst[0].curve_usd) + ').';
+    var knnLine = knnShort + ' Held out, that read misses ×' + kn.loo_x.toFixed(2) + ' leave-one-out / ×' + kn.wf_x.toFixed(2) + ' walk-forward: it beats the curve on the later listings and loses on the full record, so it cross-checks the curve row by row instead of replacing it. Priced by the neighbours alone the board totals ' + usd(kn.total_knn_usd) + ' against ' + usd(meta.total_implied_usd) + ' shipped, and the five widest splits all run the same way — the neighbours read those rows richer than the curve does (widest: ' + esc(kn.worst[0].name) + ', neighbours ' + usd(kn.worst[0].knn_usd) + ' against curve ' + usd(kn.worst[0].curve_usd) + '). The ' + kn.contested_n + ' contested rows are adjudicated in a panel under the evidence tables on the board: both values, both ranks, the curve\u2019s multiple against the neighbours\u2019 median and spread, and the stated call — priced by the curve, flagged, never averaged into a third number no held-out test has seen.';
     var footV = compact
       ? '<p class="ev-foot">' + missLine + ' ' + knnShort + '</p>'
       : '<p class="ev-foot">Reading it: 7-day growth and tokenless age fail to price a token, so the value model leaves them out; both help tell which peers record a token, so they enter through the odds. The flat multiple — rev2’s model — misses by ×5.07 / ×5.29. ' + missLine + ' The curve is at its ceiling under this rule: a median fit, a bend-plus-growth term and a fit without the five biggest peers were each tried against the same two tests and each failed leave-one-out while helping walk-forward — recent listings bend the curve, older ones refuse it. ' + knnLine + '</p>';
@@ -433,11 +420,10 @@
       '</section>' +
       (rows.length ? '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table>'
         : '<div class="empty">No protocol matches that filter. Loosen it — the radar holds ' + DATA.rows.length + ' candidates.</div>') +
-      giantsStripHtml() + evidenceHtml(true) + coverageSummaryHtml();
+      giantsStripHtml() + evidenceHtml(true) + contestedHtml() + coverageSummaryHtml();
   }
 
-  // Ten giants: biggest already-tokened protocols by TVL with a recorded
-  // market cap. (16 of the 416 record a token with a zero/negative cap.)
+  // Ten giants: biggest already-tokened protocols by TVL with a recorded cap.
   function giants() {
     var priced = DATA.live.filter(function (x) { return Number.isFinite(x.mcap_usd) && x.mcap_usd > 0 && Number.isFinite(x.tvl_usd) && x.tvl_usd > 0; });
     priced.sort(function (a, b) { return b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0); });
@@ -509,6 +495,11 @@
     var budgetBody = PB.map(function (b) {
       return '<tr><td>' + b.weekly_hours.toFixed(0) + ' h / week</td><td class="num">' + b.protocols + '</td><td class="num"><b>' + money(b.net_usd) + '</b></td><td class="num">' + money(b.tbill_usd) + '</td><td class="num">' + money(b.net_per_hour_usd) + '</td></tr>';
     }).join('');
+    var PC = DATA.plan_calendar;
+    var calBody = PC.days.filter(function (d) { return d.items.length; }).map(function (d) {
+      return '<tr><td>' + d.day + '</td><td>' + d.items.map(function (i) { return esc(i.name) + ' (' + i.minutes + ' min)'; }).join(' · ') + '</td><td class="num">' + d.minutes + ' min</td></tr>';
+    }).join('');
+    var setupLine = PC.setup_queue.map(function (q, ix) { return (ix + 1) + '. ' + esc(q.name) + ' — ' + q.setup_minutes + ' min (running total ' + (q.cumulative_minutes / 60).toFixed(1) + ' h)'; }).join(' · ');
     var PA = DATA.plan_agree;
     var DP = DATA.plan.totals;
     var droppedPicks = DATA.plan.items.filter(function (i) { return !PA.items.some(function (j) { return j.slug === i.slug; }); }).map(function (i) { return i.name; });
@@ -531,6 +522,10 @@
       '<h3 class="section">Left out — and why</h3>' +
       '<p class="model-note">' + plan.excluded.length + ' candidates the plan did not take, each with its binding constraint. The ' + plan.skipCount + ' SKIP rows are never planned at any setting: at this scenario their fees eat the modelled drop.</p>' +
       (plan.excluded.length ? '<table class="plain"><thead><tr><th>Protocol</th><th>Verdict</th><th>Why it is out</th></tr></thead><tbody>' + excl + '</tbody></table>' : '') +
+      '<h3 class="section">The default plan as a working week</h3>' +
+      '<p class="model-note">The plan above is at your scenario; this roster is the default plan (' + usd(FD.deposit_usd) + ' a pick, ' + PD.weekly_hours + ' h a week) dealt into days — each pick\u2019s weekly touch assigned in plan order to the least-loaded day, so no day carries more than its share — and its one-off setups queued in the order they come due. A self-check rebuilds the roster and confirms every pick is scheduled exactly once and the days sum to the plan\u2019s ' + PC.weekly_minutes + ' weekly minutes.</p>' +
+      '<table class="plain"><thead><tr><th>Day</th><th>Weekly touches</th><th class="num">Total</th></tr></thead><tbody>' + calBody + '</tbody></table>' +
+      '<p class="model-note">Setups, in plan order: ' + setupLine + '. Total one-off setup ' + (PC.setup_minutes / 60).toFixed(1) + ' h, staggered across the first weeks; the weekly roster above is the commitment that repeats.</p>' +
       '<h3 class="section">The default plan, stressed</h3>' +
       '<p class="model-note">The plan above is at your scenario; this table is the default plan (' + usd(FD.deposit_usd) + ' a pick, ' + (FD.drop_share * 100).toFixed(1) + '% drop share, ' + FD.horizon_weeks + ' weeks, ' + PD.weekly_hours + ' h a week) rebuilt with its two most fragile assumptions halved in turn. The modelled drop is proportional to drop share × token odds, so the first two haircuts land on the same totals; the third compounds them. Read it plainly: as modelled the plan beats its T-bill (' + money(PS[0].net_usd) + ' against ' + money(PS[0].tbill_usd) + '); halving either assumption costs it that edge (' + money(PS[1].net_usd) + '), and halving both leaves ' + money(PS[3].net_usd) + ' — still ahead of its fees, behind the benchmark. A self-check rebuilds all four scenarios and compares every total.</p>' +
       '<table class="plain"><thead><tr><th>Scenario</th><th class="num">Protocols</th><th class="num">Expected net</th><th class="num">T-bill, same capital</th><th class="num">Net / hour</th></tr></thead><tbody>' + stressBody + '</tbody></table>' +
@@ -540,7 +535,7 @@
       '<h3 class="section">The default plan where both reads agree</h3>' +
       '<p class="model-note">Every row on the board now carries two independent reads of its launch value: the fitted curve and the median multiple of its ' + DATA.knn_check.k + ' nearest priced peers. This is the same plan builder at the default scenario, restricted to the rows where the two reads stand within ×2 of each other — no pick enters on one model\u2019s say-so alone. ' + droppedPicks.length + ' of the default plan\u2019s ' + DP.protocols + ' picks fall to that rule (' + droppedPicks.map(function (n) { return esc(n); }).join(', ') + '), and the plan refills from agreeing rows further down the board. The caution costs ' + money(DP.net_usd - PA.totals.net_usd) + ' of expected net — the agreeing plan still returns ' + money(PA.totals.net_usd) + ' against the same ' + money(PA.totals.tbill_usd) + ' T-bill — and a self-check rebuilds it and refuses any contested pick.</p>' +
       '<table class="plain"><thead><tr><th>Composition</th><th class="num">Protocols</th><th class="num">Expected net</th><th class="num">T-bill, same capital</th><th class="num">Net / hour</th></tr></thead><tbody>' + agreeBody + '</tbody></table>' +
-      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and five of the radar\u2019s self-checks recompute them: plan totals, plan caps, plan stress totals, the budget table and the agreement plan, on the Model tab.</p>';
+      '<p class="model-note">Method, stated plainly: candidates are FARM rows (plus MARGINAL rows when allowed), ordered by net per hour at the scenario; a row joins if its weekly cadence fits the remaining budget and both caps. Setup minutes are totalled, not budgeted — setups stagger across the first weeks; the cadence is the commitment that repeats. The plan\u2019s totals are sums of its rows\u2019 own figures, and six of the radar\u2019s self-checks recompute them: plan totals, plan caps, plan stress totals, the budget table, the agreement plan and the plan calendar, on the Model tab.</p>';
   }
 
   function giantsTableHtml() {
@@ -555,8 +550,7 @@
       '<table class="plain"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th>Why never ranked</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
-  // Size curve, plotted: 128 tokened peers, fitted curve + P25–P75 band,
-  // 8 nearest priced peers ringed, the protocol itself starred.
+  // Size curve, plotted.
   function starPoints(cx, cy, ro, ri) {
     var p = [];
     for (var i = 0; i < 10; i++) {
@@ -774,7 +768,7 @@
       '<h3 class="section">Farm economics — the scenario behind every verdict</h3>' +
       '<p>Modelled drop = implied value × drop share × deposit ÷ TVL; net of fees = drop − network fees (transactions only — capital is not a cost); the T-bill benchmark is 4% a year on the deposit. FARM means the net beats the T-bill and pays at least $25 an hour; MARGINAL means the net is positive but clears neither bar; SKIP means the fees eat the drop. At the default scenario (' + usd(FD.deposit_usd) + ', ' + (FD.drop_share * 100).toFixed(1) + '%, ' + FD.horizon_weeks + ' weeks) the board holds ' + DATA.farm_counts.farm + ' FARM, ' + DATA.farm_counts.marginal + ' MARGINAL and ' + DATA.farm_counts.skip + ' SKIP — move the deposit, share and horizon sliders on the board and every verdict re-prices from the same arithmetic.</p>' +
       '<h3 class="section">The plan layer — the verdicts, composed</h3>' +
-      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and five self-checks below — plan totals, plan caps, plan stress totals, the budget table and the agreement plan — recompute the plan\u2019s sums and caps from its rows. The stress table on the Plan tab rebuilds that default plan with its drop share halved, its token odds halved, and both: the net falls to ' + money(DATA.plan_stress[1].net_usd) + ' under either single haircut and ' + money(DATA.plan_stress[3].net_usd) + ' under both — ahead of its fees throughout, ahead of the T-bill only as modelled. The same tab shows the plan at 1, 2, 3 and 5 hours a week: ' + DATA.plan_budget[0].protocols + ' protocols at 1 h, ' + DATA.plan_budget[3].protocols + ' at 5 h, and the blended rate falling from ' + money(DATA.plan_budget[0].net_per_hour_usd) + ' to ' + money(DATA.plan_budget[3].net_per_hour_usd) + ' an hour — each extra hour buys less per hour. And it rebuilds the plan once more from only the rows where the fitted curve and the neighbours\u2019 read agree within ×2: that plan holds ' + DATA.plan_agree.totals.protocols + ' protocols for ' + money(DATA.plan_agree.totals.net_usd) + ' — demanding two independent reads costs ' + money(DATA.plan.totals.net_usd - DATA.plan_agree.totals.net_usd) + ' of expected net.</p>' +
+      '<p>A verdict is per protocol; a farmer\u2019s scarce resource is weekly time. The Plan tab composes the verdicts into one portfolio: candidates (FARM rows, plus MARGINAL when allowed) are taken in net-per-hour order until the reader\u2019s weekly cadence budget — ' + PD.weekly_hours + ' hours a week by default — is spent, under two caps on weekly minutes: no category family over ' + (PD.family_cap * 100).toFixed(0) + '%, no first chain over ' + (PD.chain_cap * 100).toFixed(0) + '%. At the default scenario and budget the plan holds ' + DATA.plan.totals.protocols + ' protocols, ' + money(DATA.plan.totals.net_usd) + ' of expected net against ' + money(DATA.plan.totals.tbill_usd) + ' from the same ' + usd(DATA.plan.totals.capital_usd) + ' in a T-bill. Every candidate left out is listed on the Plan tab with the constraint that bound it, and six self-checks below — plan totals, plan caps, plan stress totals, the budget table, the agreement plan and the plan calendar — recompute the plan\u2019s sums and caps from its rows. The same tab deals the default plan into a working week: every pick\u2019s weekly touch assigned to a day, its setups queued in plan order with a running total. The stress table on the Plan tab rebuilds that default plan with its drop share halved, its token odds halved, and both: the net falls to ' + money(DATA.plan_stress[1].net_usd) + ' under either single haircut and ' + money(DATA.plan_stress[3].net_usd) + ' under both — ahead of its fees throughout, ahead of the T-bill only as modelled. The same tab shows the plan at 1, 2, 3 and 5 hours a week: ' + DATA.plan_budget[0].protocols + ' protocols at 1 h, ' + DATA.plan_budget[3].protocols + ' at 5 h, and the blended rate falling from ' + money(DATA.plan_budget[0].net_per_hour_usd) + ' to ' + money(DATA.plan_budget[3].net_per_hour_usd) + ' an hour — each extra hour buys less per hour. And it rebuilds the plan once more from only the rows where the fitted curve and the neighbours\u2019 read agree within ×2: that plan holds ' + DATA.plan_agree.totals.protocols + ' protocols for ' + money(DATA.plan_agree.totals.net_usd) + ' — demanding two independent reads costs ' + money(DATA.plan.totals.net_usd - DATA.plan_agree.totals.net_usd) + ' of expected net.</p>' +
       '<h3 class="section">Self-checks — ' + meta.checks_passed + '/' + meta.checks_total + ' pass</h3>' +
       '<table class="plain"><thead><tr><th>Check</th><th>Detail</th></tr></thead><tbody>' + checkRows + '</tbody></table></article>';
   }
@@ -882,6 +876,27 @@
     if (cov) cov.addEventListener('change', function () { state.cov = cov.value; render(); });
     var covq = document.getElementById('covq');
     if (covq) covq.addEventListener('input', function () { state.covq = covq.value; var pos = covq.selectionStart; render(); var nq = document.getElementById('covq'); nq.focus(); nq.setSelectionRange(pos, pos); });
+  }
+
+  // The contested rows, adjudicated: where the curve and the
+  // neighbours split over x3, both numbers stay on the table with both
+  // ranks and the spread of the neighbours' own multiples - and the
+  // stated call: priced by the curve, flagged, never averaged into a
+  // third untested number.
+  function contestedHtml() {
+    var kn = DATA.knn_check;
+    if (!kn.contested.length) return '';
+    var body = kn.contested.map(function (c) {
+      return '<tr><td><span class="pname">' + esc(c.name) + '</span></td>' +
+        '<td class="num">' + usd(c.curve_usd) + '</td><td class="num">' + usd(c.knn_usd) + '</td>' +
+        '<td class="num"><b>×' + c.ratio.toFixed(2) + '</b></td>' +
+        '<td class="num">#' + c.rank + '</td><td class="num">#' + c.knn_rank + '</td>' +
+        '<td class="num">×' + c.mult_curve.toFixed(3) + '</td>' +
+        '<td class="num">×' + c.mult_knn.toFixed(3) + ' <span class="sub">(' + '×' + c.mult_p25.toFixed(3) + '–×' + c.mult_p75.toFixed(3) + ')</span></td></tr>';
+    }).join('');
+    return '<section class="evidence"><h2>Contested rows — the two reads, adjudicated <span class="ev-note">the board prices every row by the curve; where the neighbours split from it over ×3, the split is printed, not smoothed over</span></h2>' +
+      '<p class="ev-foot">On ' + kn.contested_n + ' of ' + DATA.rows.length + ' rows the two reads of launch value stand over ×3 apart — every one with the neighbours reading richer. The call is the same on each: the curve prices it, the row is flagged, and the two numbers are never averaged into a third that no held-out test has seen. The evidence for the call is in the last columns: at these sizes the neighbours’ own multiples spread wide (P25–P75 beside their median), while the curve’s multiple is the fitted value at that TVL — and the rank columns show what believing the neighbours would do to the board: ' + esc(kn.contested[0].name) + ' would jump from #' + kn.contested[0].rank + ' to #' + kn.contested[0].knn_rank + '.</p>' +
+      '<table class="plain ev-t"><thead><tr><th>Protocol</th><th class="num">Curve</th><th class="num">Neighbours</th><th class="num">Apart</th><th class="num">Rank, curve</th><th class="num">Rank, neighbours</th><th class="num">Curve multiple</th><th class="num">Neighbours multiple (P25–P75)</th></tr></thead><tbody>' + body + '</tbody></table></section>';
   }
 
   render();

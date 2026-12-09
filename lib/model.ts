@@ -1142,6 +1142,23 @@ export interface KnnWorstRow {
   ratio: number;
 }
 
+export interface ContestedRow {
+  slug: string;
+  name: string;
+  rank: number;
+  knn_rank: number;
+  curve_usd: number;
+  knn_usd: number;
+  ratio: number;
+  /** The fitted curve's multiple (cap/TVL) at this row's TVL. */
+  mult_curve: number;
+  /** The neighbours' median multiple. */
+  mult_knn: number;
+  /** The neighbours' own multiples, P25 and P75 — how wide the local evidence spreads. */
+  mult_p25: number;
+  mult_p75: number;
+}
+
 export interface KnnCheck {
   k: number;
   loo_x: number;
@@ -1150,20 +1167,60 @@ export interface KnnCheck {
   contested_n: number;
   total_knn_usd: number;
   worst: KnnWorstRow[];
+  contested: ContestedRow[];
 }
 
 /**
  * The neighbours' cross-check over the finished board: how many rows
  * the two reads agree on (within ×2), how many are contested (over ×3
  * apart), what the board totals under the neighbours' read alone, and
- * the five rows where the reads disagree most.
+ * the five rows where the reads disagree most. Every contested row is
+ * also adjudicated: its rank under each read, the curve's multiple at
+ * its size against the neighbours' median multiple, and the spread of
+ * the neighbours' own multiples — the evidence a reader needs to see
+ * why the board prices it by the curve and flags it, rather than
+ * quietly averaging the two reads into a third, untested one.
  */
 export function knnCrossCheck(snapshot: Snapshot, rows: BoardRow[]): KnnCheck {
   const audit = knnAuditScores(snapshot);
+  const peers = tokenedPeers(snapshot);
+  const valueModel = fitValueModel(peers);
   const worst = [...rows]
     .sort((a, b) => b.reads_ratio - a.reads_ratio || a.rank - b.rank)
     .slice(0, 5)
     .map((r) => ({ slug: r.slug, name: r.name, curve_usd: r.implied_value_usd, knn_usd: r.knn_implied_usd, ratio: r.reads_ratio }));
+  const byKnn = [...rows].sort(
+    (a, b) => b.knn_implied_usd - a.knn_implied_usd || b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+  );
+  const knnRank = new Map(byKnn.map((r, i) => [r.slug, i + 1]));
+  const r3 = (x: number): number => Math.round(x * 1000) / 1000;
+  const contested: ContestedRow[] = rows
+    .filter((r) => r.reads_ratio > 3)
+    .sort((a, b) => b.reads_ratio - a.reads_ratio || a.rank - b.rank)
+    .map((r) => {
+      const lt = Math.log(r.tvl_usd);
+      const near = [...peers]
+        .sort(
+          (a, b) =>
+            Math.abs(Math.log(a.tvl_usd) - lt) - Math.abs(Math.log(b.tvl_usd) - lt) ||
+            (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+        )
+        .slice(0, KNN_NEIGHBOURS);
+      const mults = near.map((p) => p.mcap_usd! / p.tvl_usd).sort((a, b) => a - b);
+      return {
+        slug: r.slug,
+        name: r.name,
+        rank: r.rank,
+        knn_rank: knnRank.get(r.slug)!,
+        curve_usd: r.implied_value_usd,
+        knn_usd: r.knn_implied_usd,
+        ratio: r.reads_ratio,
+        mult_curve: r3(Math.exp(valueModel.intercept + (valueModel.slope - 1) * lt)),
+        mult_knn: r3(Math.exp(knnMedianLogMultiple(peers, r.tvl_usd))),
+        mult_p25: r3(quantile(mults, 0.25)),
+        mult_p75: r3(quantile(mults, 0.75)),
+      };
+    });
   return {
     k: KNN_NEIGHBOURS,
     loo_x: audit.loo_x,
@@ -1172,6 +1229,7 @@ export function knnCrossCheck(snapshot: Snapshot, rows: BoardRow[]): KnnCheck {
     contested_n: rows.filter((r) => r.reads_ratio > 3).length,
     total_knn_usd: rows.reduce((a, r) => a + r.knn_implied_usd, 0),
     worst,
+    contested,
   };
 }
 
@@ -1835,6 +1893,59 @@ export function planAgreement(rows: BoardRow[]): PlanResult {
   return buildPlan(agreed, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks, PLAN_DEFAULT_WEEKLY_HOURS, true);
 }
 
+export interface PlanCalendarItem {
+  slug: string;
+  name: string;
+  minutes: number;
+}
+
+export interface PlanCalendarDay {
+  day: string;
+  items: PlanCalendarItem[];
+  minutes: number;
+}
+
+export interface PlanCalendar {
+  days: PlanCalendarDay[];
+  setup_queue: { slug: string; name: string; setup_minutes: number; cumulative_minutes: number }[];
+  weekly_minutes: number;
+  setup_minutes: number;
+}
+
+/**
+ * The default plan as a week a farmer can actually work (rev9): each
+ * pick's weekly touch is dealt to a day — in plan order, each pick to
+ * the least-loaded day so far, earliest day winning ties — and the
+ * one-off setups are queued in plan order with a running total. No
+ * new numbers: the roster's minutes are the plan items' own weekly
+ * minutes, and the queue's are their own setup minutes (total minutes
+ * less the weekly cadence over the horizon). What it adds is the
+ * schedule itself: which protocol gets touched on which day, and in
+ * what order the setups come due.
+ */
+export function planCalendar(plan: PlanResult): PlanCalendar {
+  const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const days: PlanCalendarDay[] = names.map((day) => ({ day, items: [], minutes: 0 }));
+  for (const item of plan.items) {
+    let target = days[0]!;
+    for (const d of days) if (d.minutes < target.minutes) target = d;
+    target.items.push({ slug: item.slug, name: item.name, minutes: item.weekly_minutes });
+    target.minutes += item.weekly_minutes;
+  }
+  let cumulative = 0;
+  const setupQueue = plan.items.map((item) => {
+    const setup = item.minutes - item.weekly_minutes * plan.horizon_weeks;
+    cumulative += setup;
+    return { slug: item.slug, name: item.name, setup_minutes: setup, cumulative_minutes: cumulative };
+  });
+  return {
+    days,
+    setup_queue: setupQueue,
+    weekly_minutes: plan.totals.weekly_minutes,
+    setup_minutes: plan.totals.setup_minutes,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Coverage: every protocol in the snapshot, accounted for exactly once.
 
@@ -1974,6 +2085,7 @@ export function runChecks(
     planBudget: PlanBudgetRow[];
     knn: KnnCheck;
     planAgree: PlanResult;
+    planCalendar: PlanCalendar;
   },
 ): SelfCheck[] {
   const checks: SelfCheck[] = [];
@@ -2299,6 +2411,33 @@ export function runChecks(
         ? `the default plan rebuilt from only the ${agreedRows} rows where both reads agree holds ${pa.items.length} protocols on ${paWeekly} weekly minutes for $${pa.totals.net_usd} expected net — every pick carries two reads within ×2, and its totals are the sum of its rows`
         : `agreement plan holds contested row ${paContested.slug}`,
   });
+  // The contested rows' adjudication is recomputed too: the same rows,
+  // the same order, the same ranks and multiples under each read.
+  const kcRebuilt = knnCrossCheck(snapshot, rows);
+  checks.push({
+    name: 'contested adjudication',
+    pass:
+      JSON.stringify(kcRebuilt.contested) === JSON.stringify(extras.knn.contested) &&
+      kcRebuilt.contested.length === extras.knn.contested_n &&
+      extras.knn.contested.every((c) => c.knn_rank >= 1 && c.knn_rank <= rows.length && c.mult_p25 <= c.mult_knn),
+    detail: `the ${extras.knn.contested_n} contested rows are adjudicated in the open — each carries its rank under both reads and the spread of its neighbours' own multiples (widest: ${extras.knn.contested[0]?.name ?? 'none'}, ×${extras.knn.contested[0]?.ratio ?? 0} apart, curve rank ${extras.knn.contested[0]?.rank ?? 0} against neighbours rank ${extras.knn.contested[0]?.knn_rank ?? 0})`,
+  });
+  // The plan calendar is checked like the plan: every pick scheduled
+  // exactly once, the days summing to the plan's weekly minutes and
+  // the setup queue to its setup total.
+  const pcRebuilt = planCalendar(plan);
+  const pcDaysMin = extras.planCalendar.days.reduce((a, d) => a + d.minutes, 0);
+  const pcScheduled = extras.planCalendar.days.flatMap((d) => d.items.map((i) => i.slug)).sort();
+  const pcSetupTotal = extras.planCalendar.setup_queue.reduce((a, q) => a + q.setup_minutes, 0);
+  checks.push({
+    name: 'plan calendar',
+    pass:
+      JSON.stringify(pcRebuilt) === JSON.stringify(extras.planCalendar) &&
+      pcDaysMin === plan.totals.weekly_minutes &&
+      pcSetupTotal === plan.totals.setup_minutes &&
+      JSON.stringify(pcScheduled) === JSON.stringify(plan.items.map((i) => i.slug).sort()),
+    detail: `the default plan's week is scheduled: ${plan.items.length} weekly touches dealt across 7 days totalling ${pcDaysMin} minutes, and its ${plan.totals.setup_minutes} setup minutes queued in plan order — every pick appears exactly once`,
+  });
   checks.push({
     name: 'build checksum',
     pass: /^[0-9a-f]{8}$/.test(checksum),
@@ -2333,6 +2472,7 @@ export interface RadarData {
   miss_by_size: { small_log: number; middle_log: number; large_log: number };
   knn_check: KnnCheck;
   plan_agree: PlanResult;
+  plan_calendar: PlanCalendar;
   plan_budget: PlanBudgetRow[];
   plan_stress: PlanStressRow[];
   farm_defaults: { deposit_usd: number; drop_share: number; horizon_weeks: number; tbill_rate: number; hourly_bar_usd: number };
@@ -2362,6 +2502,8 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
   const missBySize = valueMissBySize(snapshot);
   const knn = knnCrossCheck(snapshot, rows);
   const planAgree = planAgreement(rows);
+  const defaultPlan = buildPlan(rows, FARM_DEFAULTS.deposit_usd, FARM_DEFAULTS.drop_share, FARM_DEFAULTS.horizon_weeks, PLAN_DEFAULT_WEEKLY_HOURS, true);
+  const planCal = planCalendar(defaultPlan);
   const planBudget = planBudgetTable(rows);
   const farmCounts = {
     farm: rows.filter((r) => r.farm_tier === 'FARM').length,
@@ -2376,7 +2518,7 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
     { ...oddsAuditRes, recal_applied: oddsModel.recal !== null },
     totalImplied,
     checksumMainTs,
-    { km, missBySize, planBudget, knn, planAgree },
+    { km, missBySize, planBudget, knn, planAgree, planCalendar: planCal },
   );
   return {
     meta: {
@@ -2412,6 +2554,7 @@ export function buildRadar(snapshot: Snapshot, checksumMainTs: string): RadarDat
     miss_by_size: missBySize,
     knn_check: knn,
     plan_agree: planAgree,
+    plan_calendar: planCal,
     plan_budget: planBudget,
     plan_stress: planStress(rows),
     farm_defaults: {

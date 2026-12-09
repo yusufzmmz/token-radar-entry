@@ -282,10 +282,26 @@ against the curve's $931,106,554 — the local read is the more generous
 one overall, which is itself information the curve-only board hid.
 At the top there is no drama: rank 1's two reads stand ×1.02 apart
 (Steakhouse Financial, $41,637,170 curve against $40,835,518
-neighbours). Three self-checks guard the layer: every row's
-neighbours' value recomputes from the peers, the held-out scores
-recompute on their splits, and the agreement plan below is rebuilt
-and refuses any contested pick.
+neighbours).
+
+The eight contested rows are adjudicated in a panel on the board —
+both values, both ranks, the curve's multiple at that size against
+the neighbours' median multiple and the spread of the neighbours'
+own multiples. The call is stated once and applied to each: priced
+by the curve, flagged, never averaged into a third number no
+held-out test has seen. The panel also shows why the splits cluster:
+all eight rows are small (the curve ranks them 70th to 152nd) and
+share nearly the same neighbourhood — the neighbours' median
+multiple is ×1.275 for every one of them, because below the $50M
+floor the nearest priced peers are largely the same rich-launching
+set, whose own multiples spread from ×0.25 to ×2.21 (P25–P75 on the
+widest row). Believing the neighbours would move Liminal Basis from
+rank 107 to rank 16 and RIF ON CHAIN from 70 to 11 — the panel prints
+those jumps rather than making them. Five self-checks guard the
+layer: every row's neighbours' value recomputes from the peers, the
+held-out scores recompute on their splits, the contested panel
+recomputes, and the agreement plan and plan calendar below rebuild
+from the same rows.
 
 ## Ranges — and whether they are honest
 
@@ -436,12 +452,13 @@ against $1,108 from the same capital in a 4% T-bill** — a blended
 $41.96 an hour. The picks are the board's most efficient rows, not its
 biggest: at a $10,000 deposit the giants' modelled drops are small
 (rank 1's own verdict is SKIP), and the plan inherits that arithmetic
-rather than decorating it. Five of the twenty-five self-checks recompute
+rather than decorating it. Six of the twenty-seven self-checks recompute
 the plan from its rows — its totals must be the sum of its items inside
 the stated weekly budget, neither cap may be breached, the stress
 table below must rebuild to its printed totals, the budget table
-must rebuild at all four budgets, and the agreement plan below must
-rebuild holding no contested row.
+must rebuild at all four budgets, the agreement plan below must
+rebuild holding no contested row, and the plan calendar below must
+schedule every pick exactly once.
 
 **Rev7 — the plan, stressed.** The default plan is also rebuilt with
 its two most fragile assumptions halved in turn (the stress table on
@@ -493,6 +510,18 @@ Demanding two independent reads costs $91 of expected net, and the
 agreeing plan still returns twice its T-bill. The table is on the Plan
 tab (a fourth screenshot shows it beside the budget table), and a
 self-check rebuilds it and refuses any contested pick.
+
+**Rev9 — the plan as a working week.** The default plan is also dealt
+into a schedule on the Plan tab: each pick's weekly touch is assigned
+in plan order to the least-loaded day (the twelve 15-minute touches
+land two to a weekday and one each on Saturday and Sunday — 30
+minutes Monday to Friday, 15 on the weekend days), and the one-off
+setups are queued in plan order with a running total (20 h in all).
+No new numbers: the roster's minutes are the plan items' own weekly
+minutes and the queue's are their own setup minutes. What it adds is
+the schedule itself — which protocol gets touched on which day, and
+in what order the setups come due — and a self-check rebuilds it and
+confirms every pick appears exactly once.
 
 ## What the model does not claim
 
